@@ -206,8 +206,12 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
           _sessionService.sendRealPtyCtrlC();
         } else if (lastChar == 'd') {
           _sessionService.sendRealPtyCtrlD();
-        } else if (lastChar == 'l') {
-          _sessionService.sendRawRealPtyInput('\u000c');
+        } else if (lastChar.length == 1 &&
+            lastChar.codeUnitAt(0) >= 97 &&
+            lastChar.codeUnitAt(0) <= 122) {
+          _sessionService.sendRawRealPtyInput(
+            String.fromCharCode(lastChar.codeUnitAt(0) - 96),
+          );
         } else {
           _sessionService.sendRawRealPtyInput(lastChar);
         }
@@ -229,17 +233,37 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
         final key = event.logicalKey;
         final isControlPressed = HardwareKeyboard.instance.isControlPressed;
 
-        if (isControlPressed) {
+        if (isControlPressed || _isCtrlActive) {
           if (key == LogicalKeyboardKey.keyC) {
             _sessionService.sendRealPtyCtrlC();
+            if (_isCtrlActive) {
+              setState(() {
+                _isCtrlActive = false;
+              });
+            }
             return KeyEventResult.handled;
           }
           if (key == LogicalKeyboardKey.keyD) {
             _sessionService.sendRealPtyCtrlD();
+            if (_isCtrlActive) {
+              setState(() {
+                _isCtrlActive = false;
+              });
+            }
             return KeyEventResult.handled;
           }
-          if (key == LogicalKeyboardKey.keyL) {
-            _sessionService.sendRawRealPtyInput('\u000c');
+          final keyId = key.keyId;
+          if (keyId >= LogicalKeyboardKey.keyA.keyId &&
+              keyId <= LogicalKeyboardKey.keyZ.keyId) {
+            final controlCode = (keyId - LogicalKeyboardKey.keyA.keyId) + 1;
+            _sessionService.sendRawRealPtyInput(
+              String.fromCharCode(controlCode),
+            );
+            if (_isCtrlActive) {
+              setState(() {
+                _isCtrlActive = false;
+              });
+            }
             return KeyEventResult.handled;
           }
         }

@@ -7,7 +7,7 @@ import '../models/terminal_cell.dart';
 import '../services/terminal_session_service.dart';
 import 'blinking_cursor.dart';
 
-class TerminalView extends StatelessWidget {
+class TerminalView extends StatefulWidget {
   final List<TerminalLine> lines;
   final ScrollController scrollController;
   final bool showInput;
@@ -27,12 +27,55 @@ class TerminalView extends StatelessWidget {
     required this.onSubmit,
   });
 
+  @override
+  State<TerminalView> createState() => _TerminalViewState();
+}
+
+class _TerminalViewState extends State<TerminalView> {
+  final GlobalKey _ptyInputKey = GlobalKey();
+
+  Widget _buildPtyTextField(TextStyle baseStyle) {
+    return KeyedSubtree(
+      key: _ptyInputKey,
+      child: TextField(
+        controller: widget.textController,
+        focusNode: widget.focusNode,
+        showCursor: false,
+        style: baseStyle.copyWith(color: Colors.transparent),
+        decoration: const InputDecoration(
+          border: InputBorder.none,
+          isDense: true,
+          contentPadding: EdgeInsets.zero,
+        ),
+        textInputAction: TextInputAction.send,
+        onEditingComplete: () {},
+        onSubmitted: (value) {
+          widget.onSubmit(value);
+          widget.textController.clear();
+          widget.focusNode.requestFocus();
+        },
+      ),
+    );
+  }
+
   Widget _buildAnsiRowText(
     List<TerminalCell> row,
     TextStyle baseStyle,
-    SettingsService settings,
-  ) {
+    SettingsService settings, {
+    int? cursorCol,
+  }) {
     if (row.isEmpty) {
+      if (cursorCol == 0) {
+        return RichText(
+          text: TextSpan(
+            text: ' ',
+            style: baseStyle.copyWith(
+              color: settings.backgroundColor,
+              backgroundColor: settings.primaryColor,
+            ),
+          ),
+        );
+      }
       return RichText(
         text: TextSpan(text: ' ', style: baseStyle),
       );
@@ -42,23 +85,39 @@ class TerminalView extends StatelessWidget {
     int start = 0;
     while (start < row.length) {
       final style = row[start].style;
-      int end = start;
-      while (end < row.length && row[end].style == style) {
-        end++;
+      final isCursorStart = cursorCol != null && start == cursorCol;
+      int end = start + 1;
+      if (!isCursorStart) {
+        while (end < row.length &&
+            row[end].style == style &&
+            (cursorCol == null || end != cursorCol)) {
+          end++;
+        }
       }
 
       final text = row.sublist(start, end).map((c) => c.char).join('');
-      Color color = style.foregroundColor ?? settings.textColor;
-      Color? bgColor = style.backgroundColor;
+      Color fg = style.foregroundColor ?? settings.textColor;
+      Color? bg = style.backgroundColor;
+      if (style.inverse) {
+        final swappedFg = bg ?? settings.backgroundColor;
+        bg = fg;
+        fg = swappedFg;
+      }
+      if (isCursorStart) {
+        fg = settings.backgroundColor;
+        bg = settings.primaryColor;
+      }
       FontWeight fontWeight = style.bold ? FontWeight.bold : FontWeight.normal;
-      final effectiveColor = style.dim ? color.withValues(alpha: 0.65) : color;
+      final effectiveColor = style.dim && !isCursorStart
+          ? fg.withValues(alpha: 0.65)
+          : fg;
 
       spans.add(
         TextSpan(
           text: text,
           style: baseStyle.copyWith(
             color: effectiveColor,
-            backgroundColor: bgColor,
+            backgroundColor: bg,
             fontWeight: fontWeight,
             decoration: style.underline ? TextDecoration.underline : null,
           ),
@@ -93,92 +152,209 @@ class TerminalView extends StatelessWidget {
             ? sessionService.activeSession.ansiBuffer
             : null;
 
-        final itemCount = useAnsi && ansiBuffer != null
-            ? ansiBuffer.rows.length + (showInput ? 1 : 0)
-            : lines.length + (showInput ? 1 : 0);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final availableWidth = constraints.maxWidth - 12;
+            final availableHeight = constraints.maxHeight - 12;
+            if (availableWidth.isFinite &&
+                availableHeight.isFinite &&
+                availableWidth > 0 &&
+                availableHeight > 0) {
+              final painter = TextPainter(
+                text: TextSpan(text: 'M', style: baseStyle),
+                textDirection: TextDirection.ltr,
+              )..layout();
+              final charWidth = painter.width > 0
+                  ? painter.width
+                  : settings.fontSize * 0.6;
+              final rowHeight =
+                  (painter.height > 0
+                      ? painter.height
+                      : settings.fontSize * settings.lineHeight) +
+                  4.0;
+              final cols = (availableWidth / charWidth).floor().clamp(20, 400);
+              final rows = (availableHeight / rowHeight).floor().clamp(8, 200);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                sessionService.notifyViewportSize(cols, rows);
+              });
+            }
 
-        return Container(
-          color: settings.backgroundColor,
-          padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-          child: SelectionArea(
-            child: ListView.builder(
-              controller: scrollController,
-              itemCount: itemCount,
-              itemBuilder: (context, index) {
-                if (useAnsi && ansiBuffer != null) {
-                  if (index == ansiBuffer.rows.length) {
-                    return _buildActivePromptLine(context, settings, baseStyle);
-                  }
-
-                  final row = ansiBuffer.rows[index];
-                  int lastNonSpace = row.length - 1;
-                  while (lastNonSpace >= 0 && row[lastNonSpace].char == ' ') {
-                    lastNonSpace--;
-                  }
-                  final visibleCells = lastNonSpace >= 0
-                      ? row.sublist(0, lastNonSpace + 1)
-                      : <TerminalCell>[];
-
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2.0),
-                    child: GestureDetector(
-                      onLongPress: () {
-                        final plainText = visibleCells
-                            .map((c) => c.char)
-                            .join('')
-                            .trimRight();
-                        Clipboard.setData(ClipboardData(text: plainText));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Copied: "${plainText.length > 30 ? '${plainText.substring(0, 30)}...' : plainText}"',
-                              style: const TextStyle(fontFamily: 'monospace'),
+            if (useAnsi && ansiBuffer != null && ansiBuffer.isAlternateScreen) {
+              final viewportStart = ansiBuffer.viewportStart;
+              final visibleRows = ansiBuffer.rows.sublist(viewportStart);
+              final cursorRowInViewport = ansiBuffer.cursorY - viewportStart;
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () => widget.focusNode.requestFocus(),
+                child: Container(
+                  color: settings.backgroundColor,
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                  child: Stack(
+                    children: [
+                      ListView.builder(
+                        controller: widget.scrollController,
+                        itemCount: visibleRows.length,
+                        itemBuilder: (context, index) {
+                          final row = visibleRows[index];
+                          int lastNonSpace = row.length - 1;
+                          while (lastNonSpace >= 0 &&
+                              row[lastNonSpace].char == ' ' &&
+                              row[lastNonSpace].style.backgroundColor == null &&
+                              !row[lastNonSpace].style.inverse) {
+                            lastNonSpace--;
+                          }
+                          final cursorCol =
+                              ansiBuffer.cursorVisible &&
+                                  index == cursorRowInViewport
+                              ? ansiBuffer.cursorX
+                              : null;
+                          final maxCell = cursorCol != null
+                              ? (cursorCol > lastNonSpace
+                                    ? cursorCol
+                                    : lastNonSpace)
+                              : lastNonSpace;
+                          final endIndex = (maxCell + 1).clamp(0, row.length);
+                          final visibleCells = endIndex > 0
+                              ? row.sublist(0, endIndex)
+                              : <TerminalCell>[];
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2.0),
+                            child: _buildAnsiRowText(
+                              visibleCells,
+                              baseStyle,
+                              settings,
+                              cursorCol: cursorCol,
                             ),
-                            backgroundColor: settings.primaryColor,
-                            duration: const Duration(milliseconds: 800),
-                            behavior: SnackBarBehavior.floating,
-                            width: 250,
-                          ),
-                        );
-                      },
-                      child: _buildAnsiRowText(
-                        visibleCells,
-                        baseStyle,
-                        settings,
+                          );
+                        },
                       ),
-                    ),
-                  );
-                } else {
-                  if (index == lines.length) {
-                    return _buildActivePromptLine(context, settings, baseStyle);
-                  }
+                      if (widget.showInput)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: _buildPtyTextField(baseStyle),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }
 
-                  final line = lines[index];
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2.0),
-                    child: GestureDetector(
-                      onLongPress: () {
-                        Clipboard.setData(ClipboardData(text: line.text));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Copied: "${line.text.length > 30 ? '${line.text.substring(0, 30)}...' : line.text}"',
-                              style: const TextStyle(fontFamily: 'monospace'),
-                            ),
-                            backgroundColor: settings.primaryColor,
-                            duration: const Duration(milliseconds: 800),
-                            behavior: SnackBarBehavior.floating,
-                            width: 250,
+            final rowCount = useAnsi && ansiBuffer != null
+                ? ansiBuffer.rows.length
+                : widget.lines.length;
+
+            return GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => widget.focusNode.requestFocus(),
+              child: Container(
+                color: settings.backgroundColor,
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                child: SelectionArea(
+                  child: CustomScrollView(
+                    controller: widget.scrollController,
+                    slivers: [
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            if (useAnsi && ansiBuffer != null) {
+                              final row = ansiBuffer.rows[index];
+                              int lastNonSpace = row.length - 1;
+                              while (lastNonSpace >= 0 &&
+                                  row[lastNonSpace].char == ' ') {
+                                lastNonSpace--;
+                              }
+                              final visibleCells = lastNonSpace >= 0
+                                  ? row.sublist(0, lastNonSpace + 1)
+                                  : <TerminalCell>[];
+
+                              return Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 2.0),
+                                child: GestureDetector(
+                                  onLongPress: () {
+                                    final plainText = visibleCells
+                                        .map((c) => c.char)
+                                        .join('')
+                                        .trimRight();
+                                    Clipboard.setData(
+                                        ClipboardData(text: plainText));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Copied: "${plainText.length > 30 ? '${plainText.substring(0, 30)}...' : plainText}"',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                          ),
+                                        ),
+                                        backgroundColor: settings.primaryColor,
+                                        duration:
+                                            const Duration(milliseconds: 800),
+                                        behavior: SnackBarBehavior.floating,
+                                        width: 250,
+                                      ),
+                                    );
+                                  },
+                                  child: _buildAnsiRowText(
+                                    visibleCells,
+                                    baseStyle,
+                                    settings,
+                                  ),
+                                ),
+                              );
+                            } else {
+                              final line = widget.lines[index];
+                              return Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 2.0),
+                                child: GestureDetector(
+                                  onLongPress: () {
+                                    Clipboard.setData(
+                                        ClipboardData(text: line.text));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Copied: "${line.text.length > 30 ? '${line.text.substring(0, 30)}...' : line.text}"',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                          ),
+                                        ),
+                                        backgroundColor: settings.primaryColor,
+                                        duration:
+                                            const Duration(milliseconds: 800),
+                                        behavior: SnackBarBehavior.floating,
+                                        width: 250,
+                                      ),
+                                    );
+                                  },
+                                  child: _buildLineText(
+                                    context,
+                                    line,
+                                    baseStyle,
+                                    settings,
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          childCount: rowCount,
+                        ),
+                      ),
+                      if (widget.showInput)
+                        SliverToBoxAdapter(
+                          child: _buildActivePromptLine(
+                            context,
+                            settings,
+                            baseStyle,
                           ),
-                        );
-                      },
-                      child: _buildLineText(context, line, baseStyle, settings),
-                    ),
-                  );
-                }
-              },
-            ),
-          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -196,12 +372,12 @@ class TerminalView extends StatelessWidget {
 
     if (isPty) {
       return ListenableBuilder(
-        listenable: Listenable.merge([textController, focusNode]),
+        listenable: Listenable.merge([widget.textController, widget.focusNode]),
         builder: (context, _) {
-          final hasFocus = focusNode.hasFocus;
-          final isEmpty = textController.text.isEmpty;
-          final text = textController.text;
-          final selection = textController.selection;
+          final hasFocus = widget.focusNode.hasFocus;
+          final isEmpty = widget.textController.text.isEmpty;
+          final text = widget.textController.text;
+          final selection = widget.textController.selection;
 
           String leftText = text;
           String rightText = '';
@@ -244,23 +420,7 @@ class TerminalView extends StatelessWidget {
                     ),
                   ),
                 ),
-                TextField(
-                  controller: textController,
-                  focusNode: focusNode,
-                  showCursor: false,
-                  style: baseStyle.copyWith(color: Colors.transparent),
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (value) {
-                    onSubmit(value);
-                    textController.clear();
-                    focusNode.requestFocus();
-                  },
-                ),
+                _buildPtyTextField(baseStyle),
               ],
             ),
           );
@@ -274,7 +434,7 @@ class TerminalView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            prompt,
+            widget.prompt,
             style: baseStyle.copyWith(
               color: settings.primaryColor,
               fontWeight: FontWeight.bold,
@@ -282,8 +442,8 @@ class TerminalView extends StatelessWidget {
           ),
           Expanded(
             child: TextField(
-              controller: textController,
-              focusNode: focusNode,
+              controller: widget.textController,
+              focusNode: widget.focusNode,
               cursorColor: settings.primaryColor,
               style: baseStyle.copyWith(color: Colors.white),
               decoration: const InputDecoration(
@@ -292,10 +452,11 @@ class TerminalView extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
               ),
               textInputAction: TextInputAction.send,
+              onEditingComplete: () {},
               onSubmitted: (value) {
-                onSubmit(value);
-                textController.clear();
-                focusNode.requestFocus();
+                widget.onSubmit(value);
+                widget.textController.clear();
+                widget.focusNode.requestFocus();
               },
             ),
           ),

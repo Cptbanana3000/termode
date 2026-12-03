@@ -6214,13 +6214,19 @@ class CommandService {
             'realPtyStatus',
             {'sessionId': sessionId},
           );
+          final activeCount = status?['activeCount'];
+          final countSuffix = activeCount is int
+              ? '\nActive Real PTY Sessions: $activeCount'
+              : '';
           if (status != null && status['running'] == true) {
             final pid = status['pid'];
             return CommandResult(
-              output: 'Real PTY Status: RUNNING (PID: $pid)',
+              output: 'Real PTY Status: RUNNING (PID: $pid)$countSuffix',
             );
           } else {
-            return CommandResult(output: 'Real PTY Status: NOT RUNNING');
+            return CommandResult(
+              output: 'Real PTY Status: NOT RUNNING$countSuffix',
+            );
           }
         } on PlatformException catch (e) {
           return CommandResult(

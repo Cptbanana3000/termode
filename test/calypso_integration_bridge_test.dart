@@ -86,7 +86,7 @@ void main() {
 
       final diag = await engine.diagnostics(workingDirectory: projectDir.path);
       expect(diag['milestone'], equals('v0.68'));
-      expect(diag['engineMilestone'], anyOf(equals('v0.80'), equals('v0.81'), equals('v0.82'), equals('v0.83')));
+      expect(diag['engineMilestone'], anyOf(equals('v0.80'), equals('v0.81'), equals('v0.82'), equals('v0.83'), equals('v0.86')));
       expect(diag['engine'], contains('Termode'));
       expect(diag['initialized'], isTrue);
 

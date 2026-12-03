@@ -6,22 +6,55 @@ import 'settings_service.dart';
 
 class AnsiParser {
   final TerminalEmulatorBuffer buffer;
+  String _pendingEscape = '';
 
   AnsiParser(this.buffer);
 
+  void clearPending() {
+    _pendingEscape = '';
+  }
+
+  /// Processes a streaming PTY chunk, buffering incomplete ESC/CSI/OSC sequences
+  /// across chunk boundaries.
+  void writeChunk(String text) {
+    final combined = _pendingEscape.isEmpty ? text : '$_pendingEscape$text';
+    _pendingEscape = '';
+    _process(combined, bufferIncomplete: true);
+  }
+
+  /// Processes a complete string synchronously. Incomplete trailing escape
+  /// sequences are ignored (unless `ansiDebugMode` is enabled) to preserve
+  /// deterministic single-shot parsing.
   void write(String text) {
+    _pendingEscape = '';
+    _process(text, bufferIncomplete: false);
+  }
+
+  void _process(String text, {required bool bufferIncomplete}) {
     int i = 0;
     try {
       while (i < text.length) {
         final char = text[i];
         if (char == '\u001B') {
-          // Look ahead for CSI '['
-          if (i + 1 < text.length && text[i + 1] == '[') {
+          if (i + 1 >= text.length) {
+            if (bufferIncomplete && !SettingsService().ansiDebugMode) {
+              _pendingEscape = text.substring(i);
+              return;
+            }
+            if (SettingsService().ansiDebugMode) {
+              buffer.writeChar(char);
+            }
+            i++;
+            continue;
+          }
+
+          final next = text[i + 1];
+          // CSI sequence: ESC [ ... <final byte 0x40..0x7E>
+          if (next == '[') {
             int start = i + 2;
             int end = start;
             while (end < text.length) {
               final code = text.codeUnitAt(end);
-              // Command character is usually in range 0x40 to 0x7E (e.g. A-Z, a-z, etc.)
               if (code >= 0x40 && code <= 0x7E) {
                 break;
               }
@@ -34,11 +67,67 @@ class AnsiParser {
               i = end + 1;
               continue;
             }
+            if (bufferIncomplete && !SettingsService().ansiDebugMode) {
+              _pendingEscape = text.substring(i);
+              return;
+            }
             if (!SettingsService().ansiDebugMode) {
               i = text.length;
               continue;
             }
+          } else if (next == ']') {
+            // OSC sequence: ESC ] ... (BEL 0x07 or ST ESC \)
+            int pos = i + 2;
+            int? seqEnd;
+            while (pos < text.length) {
+              final code = text.codeUnitAt(pos);
+              if (code == 0x07) {
+                seqEnd = pos + 1;
+                break;
+              }
+              if (code == 0x1B && pos + 1 < text.length && text[pos + 1] == '\\') {
+                seqEnd = pos + 2;
+                break;
+              }
+              pos++;
+            }
+            if (seqEnd != null) {
+              final payload = text.substring(i + 2, seqEnd);
+              final isStandardOsc = RegExp(r'^\d+;').hasMatch(payload);
+              if (isStandardOsc || !SettingsService().ansiDebugMode) {
+                i = seqEnd;
+                continue;
+              }
+            } else {
+              if (bufferIncomplete && !SettingsService().ansiDebugMode) {
+                _pendingEscape = text.substring(i);
+                return;
+              }
+              if (!SettingsService().ansiDebugMode) {
+                i = text.length;
+                continue;
+              }
+            }
+          } else if (next == '(' || next == ')' || next == '*' || next == '+') {
+            // Charset designation ESC ( B etc. (3 bytes)
+            if (i + 2 < text.length) {
+              i += 3;
+              continue;
+            }
+            if (bufferIncomplete && !SettingsService().ansiDebugMode) {
+              _pendingEscape = text.substring(i);
+              return;
+            }
+            i += 2;
+            continue;
+          } else {
+            // 2-byte ESC sequence (7, 8, M, c, =, >, etc.)
+            if (_handleEscCommand(next)) {
+              i += 2;
+              continue;
+            }
           }
+
           if (SettingsService().ansiDebugMode) {
             buffer.writeChar(char);
           }
@@ -96,6 +185,37 @@ class AnsiParser {
     }
   }
 
+  bool _handleEscCommand(String cmd) {
+    switch (cmd) {
+      case '7':
+        buffer.saveCursor();
+        return true;
+      case '8':
+        buffer.restoreCursor();
+        return true;
+      case 'M':
+        buffer.reverseIndex();
+        return true;
+      case 'c':
+        buffer.reset();
+        return true;
+      case '=':
+      case '>':
+      case '\\':
+      case 'E':
+      case 'D':
+      case 'H':
+        if (cmd == 'E') {
+          buffer.writeChar('\n');
+        } else if (cmd == 'D') {
+          buffer.writeChar('\n');
+        }
+        return true;
+      default:
+        return false;
+    }
+  }
+
   int _parseSingleParam(String paramsStr, int defaultValue) {
     if (paramsStr.isEmpty) return defaultValue;
     return int.tryParse(paramsStr) ?? defaultValue;
@@ -113,7 +233,35 @@ class AnsiParser {
     return [p1, p2];
   }
 
+  void _handleDecPrivateMode(String paramsStr, bool enable) {
+    final modes = paramsStr.substring(1).split(';');
+    for (final raw in modes) {
+      final mode = int.tryParse(raw);
+      if (mode == null) continue;
+      if (mode == 1049 || mode == 47 || mode == 1047) {
+        if (enable) {
+          buffer.enterAlternateScreen(clear: mode != 47);
+        } else {
+          buffer.exitAlternateScreen();
+        }
+      } else if (mode == 25) {
+        buffer.setCursorVisible(enable);
+      }
+      // Modes like 2004 (bracketed paste), 1 (DECCKM), 1000..1006 (mouse),
+      // 12 (cursor blink) are intentionally consumed cleanly.
+    }
+  }
+
   void _handleSequence(String paramsStr, String command) {
+    if (paramsStr.startsWith('?')) {
+      if (command == 'h') {
+        _handleDecPrivateMode(paramsStr, true);
+      } else if (command == 'l') {
+        _handleDecPrivateMode(paramsStr, false);
+      }
+      return;
+    }
+
     if (command == 'm') {
       // Style / Color sequence
       final params = paramsStr
@@ -135,10 +283,14 @@ class AnsiParser {
           currentStyle = currentStyle.copyWith(dim: true);
         } else if (param == 4) {
           currentStyle = currentStyle.copyWith(underline: true);
+        } else if (param == 7) {
+          currentStyle = currentStyle.copyWith(inverse: true);
         } else if (param == 22) {
           currentStyle = currentStyle.copyWith(bold: false, dim: false);
         } else if (param == 24) {
           currentStyle = currentStyle.copyWith(underline: false);
+        } else if (param == 27) {
+          currentStyle = currentStyle.copyWith(inverse: false);
         } else if (param >= 30 && param <= 37) {
           final colorCode = param - 30;
           currentStyle = currentStyle.copyWith(
@@ -187,17 +339,21 @@ class AnsiParser {
       }
       buffer.setStyle(currentStyle);
     } else if (command == 'A') {
-      final n = _parseSingleParam(paramsStr, 1);
-      buffer.cursorUp(n);
+      buffer.cursorUp(_parseSingleParam(paramsStr, 1));
     } else if (command == 'B') {
-      final n = _parseSingleParam(paramsStr, 1);
-      buffer.cursorDown(n);
+      buffer.cursorDown(_parseSingleParam(paramsStr, 1));
     } else if (command == 'C') {
-      final n = _parseSingleParam(paramsStr, 1);
-      buffer.cursorForward(n);
+      buffer.cursorForward(_parseSingleParam(paramsStr, 1));
     } else if (command == 'D') {
-      final n = _parseSingleParam(paramsStr, 1);
-      buffer.cursorBackward(n);
+      buffer.cursorBackward(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'E') {
+      buffer.cursorNextLine(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'F') {
+      buffer.cursorPreviousLine(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'G') {
+      buffer.setColumn(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'd') {
+      buffer.setRow(_parseSingleParam(paramsStr, 1));
     } else if (command == 'H' || command == 'f') {
       final coords = _parseMultiParams(paramsStr, 1);
       buffer.cursorPosition(coords[0], coords[1]);
@@ -216,9 +372,30 @@ class AnsiParser {
         buffer.clearScreenFromCursor();
       } else if (mode == 1) {
         buffer.clearScreenToCursor();
-      } else if (mode == 2) {
+      } else if (mode == 2 || mode == 3) {
         buffer.clearScreen();
       }
+    } else if (command == 'P') {
+      buffer.deleteChars(_parseSingleParam(paramsStr, 1));
+    } else if (command == '@') {
+      buffer.insertChars(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'X') {
+      buffer.eraseChars(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'L') {
+      buffer.insertLines(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'M') {
+      buffer.deleteLines(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'S') {
+      buffer.scrollUp(_parseSingleParam(paramsStr, 1));
+    } else if (command == 'T') {
+      buffer.scrollDown(_parseSingleParam(paramsStr, 1));
+    } else if (command == 's') {
+      buffer.saveCursor();
+    } else if (command == 'u') {
+      buffer.restoreCursor();
+    } else if (command == 'r') {
+      final coords = _parseMultiParams(paramsStr, 0);
+      buffer.setScrollRegion(coords[0], coords[1]);
     }
   }
 

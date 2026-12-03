@@ -2260,6 +2260,7 @@ esac
       '# Clear stale helpers before defining the currently installed set.',
     );
     sb.writeln('unalias hello-termode 2>/dev/null');
+    sb.writeln('unset -f npm npx pip pip3 sherlock maigret 2>/dev/null');
     for (final pkg in localIndex.values) {
       final execName = pkg['executable'] as String?;
       if (execName != null && execName.isNotEmpty) {
@@ -2358,6 +2359,36 @@ esac
     sb.writeln('maigret() {');
     sb.writeln('  python3 -m maigret "\$@" 2>/dev/null || python3 "\$TERMODE_HOME/.local/bin/maigret" "\$@"');
     sb.writeln('}');
+    final hasNodeOrNpm = File('$usrDir/bin/node').existsSync() ||
+        File('$usrDir/lib/node_modules/npm/bin/npm-cli.js').existsSync();
+    if (hasNodeOrNpm) {
+      sb.writeln();
+      sb.writeln('npm() {');
+      sb.writeln('  node "\$TERMODE_USR/lib/node_modules/npm/bin/npm-cli.js" "\$@"');
+      sb.writeln('  _ret=\$?');
+      sb.writeln('  if [ \$_ret -eq 0 ] && [ "\$1" = "install" -o "\$1" = "i" -o "\$1" = "uninstall" -o "\$1" = "remove" -o "\$1" = "rm" -o "\$1" = "link" ]; then');
+      sb.writeln('    if [ -d "\$TERMODE_HOME/.npm-global/bin" ]; then');
+      sb.writeln('      for _bin in "\$TERMODE_HOME/.npm-global/bin"/*; do');
+      sb.writeln('        if [ -f "\$_bin" ]; then');
+      sb.writeln('          _tool=\$(basename "\$_bin")');
+      sb.writeln('          case "\$_tool" in');
+      sb.writeln('            npm|npx|node|*.*) ;;');
+      sb.writeln('            *)');
+      sb.writeln(
+        r'              eval "$_tool() { node \"$TERMODE_HOME/.npm-global/bin/$_tool\" \"\$@\"; }"',
+      );
+      sb.writeln('              ;;');
+      sb.writeln('          esac');
+      sb.writeln('        fi');
+      sb.writeln('      done');
+      sb.writeln('    fi');
+      sb.writeln('  fi');
+      sb.writeln('  return \$_ret');
+      sb.writeln('}');
+      sb.writeln('npx() {');
+      sb.writeln('  node "\$TERMODE_USR/lib/node_modules/npm/bin/npx-cli.js" "\$@"');
+      sb.writeln('}');
+    }
 
     final validIdent = RegExp(r'^[a-zA-Z0-9_\-]+$');
     if (pyTools.isNotEmpty) {

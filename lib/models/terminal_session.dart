@@ -33,6 +33,7 @@ class TerminalSession {
   String? lastSentPtyInput;
   String? lastSentRealPtyInput;
   final TerminalEmulatorBuffer ansiBuffer = TerminalEmulatorBuffer();
+  late final AnsiParser ansiParser = AnsiParser(ansiBuffer);
 
   TerminalSession({
     required this.id,
@@ -57,9 +58,8 @@ class TerminalSession {
     this.isPtyInteractionActive = false,
   }) : createdAt = createdAt ?? DateTime.now(),
        updatedAt = updatedAt ?? DateTime.now() {
-    final parser = AnsiParser(ansiBuffer);
     for (final line in lines) {
-      parser.write('${line.text}\n');
+      ansiParser.write('${line.text}\n');
     }
   }
 

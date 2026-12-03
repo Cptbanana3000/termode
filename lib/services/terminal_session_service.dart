@@ -496,6 +496,7 @@ class TerminalSessionService extends ChangeNotifier {
   void clearActiveTranscript() {
     activeSession.lines.clear();
     activeSession.ansiBuffer.clearScreen();
+    activeSession.ansiParser.clearPending();
     _touchSession(activeSession);
     notifyListeners();
     saveState();
@@ -937,14 +938,45 @@ class TerminalSessionService extends ChangeNotifier {
 
       bool isHostCommand = hostCommands.contains(firstToken);
       if (activeSession.isPtyInteractionActive &&
+          isHostCommand &&
           (firstToken == 'python' ||
               firstToken == 'python3' ||
               firstToken == 'pip' ||
-              firstToken == 'pip3')) {
+              firstToken == 'pip3' ||
+              firstToken == 'node' ||
+              firstToken == 'npm' ||
+              firstToken == 'npx' ||
+              firstToken == 'git')) {
         final prefixPaths = await RuntimePrefixService().paths();
-        final pyBin = File(prefixPaths['pythonBin']!);
-        if (pyBin.existsSync()) {
-          isHostCommand = false;
+        if (firstToken == 'python' ||
+            firstToken == 'python3' ||
+            firstToken == 'pip' ||
+            firstToken == 'pip3') {
+          final pyBin = File(prefixPaths['pythonBin']!);
+          if (pyBin.existsSync()) {
+            isHostCommand = false;
+          }
+        } else if (firstToken == 'node') {
+          final nodeBin = File('${prefixPaths['bin']}/node');
+          if (nodeBin.existsSync()) {
+            isHostCommand = false;
+          }
+        } else if (firstToken == 'npm' || firstToken == 'npx') {
+          final nodeBin = File('${prefixPaths['bin']}/node');
+          final npmCli = File(
+            '${prefixPaths['lib']}/node_modules/npm/bin/npm-cli.js',
+          );
+          if (nodeBin.existsSync() && npmCli.existsSync()) {
+            isHostCommand = false;
+          }
+        } else if (firstToken == 'git') {
+          final gitBin = File('${prefixPaths['bin']}/git');
+          final subcommand = _extractGitSubcommand(parts);
+          if (gitBin.existsSync() &&
+              (subcommand == null ||
+                  !_remoteGitSubcommands.contains(subcommand))) {
+            isHostCommand = false;
+          }
         }
       }
 
@@ -1182,6 +1214,7 @@ class TerminalSessionService extends ChangeNotifier {
             session.isPtyInitializing = false;
             session.hasAttemptedAutoStart = false;
             session.ansiBuffer.clearScreen();
+            session.ansiParser.clearPending();
             _trimSessionScrollback(session);
             _sessions.add(session);
           }
@@ -1374,8 +1407,7 @@ class TerminalSessionService extends ChangeNotifier {
 
     if (SettingsService().enableAnsiRenderer) {
       try {
-        final parser = AnsiParser(session.ansiBuffer);
-        parser.write(sanitized);
+        session.ansiParser.writeChunk(sanitized);
       } catch (e, stackTrace) {
         debugPrint('ANSI parsing error in _processPtyOutput: $e\n$stackTrace');
       }
@@ -1741,8 +1773,7 @@ class TerminalSessionService extends ChangeNotifier {
   void _appendHelperReloadFailure(TerminalSession session) {
     if (SettingsService().enableAnsiRenderer) {
       try {
-        final parser = AnsiParser(session.ansiBuffer);
-        parser.write('\u001B[31m$_helperReloadFailureMessage\u001B[0m\n');
+        session.ansiParser.write('\u001B[31m$_helperReloadFailureMessage\u001B[0m\n');
       } catch (e) {
         debugPrint('ANSI parsing error: $e');
       }
@@ -1783,6 +1814,36 @@ class TerminalSessionService extends ChangeNotifier {
     }
   }
 
+  static const Set<String> _remoteGitSubcommands = {
+    'clone',
+    'fetch',
+    'pull',
+    'push',
+    'remote',
+    'submodule',
+  };
+
+  static String? _extractGitSubcommand(List<String> parts) {
+    int i = 1;
+    while (i < parts.length) {
+      final token = parts[i];
+      if (token == '-C' ||
+          token == '-c' ||
+          token == '--git-dir' ||
+          token == '--work-tree' ||
+          token == '--namespace') {
+        i += 2;
+        continue;
+      }
+      if (token.startsWith('-')) {
+        i += 1;
+        continue;
+      }
+      return token;
+    }
+    return null;
+  }
+
   void _handleRealPtyExit(String sessionId) {
     final sessionIndex = _sessions.indexWhere((s) => s.id == sessionId);
     if (sessionIndex == -1) return;
@@ -1790,6 +1851,10 @@ class TerminalSessionService extends ChangeNotifier {
     session.isRealPtyActive = false;
     session.isPtyInteractionActive = false;
     session.isLastLinePty = false;
+    session.ansiParser.clearPending();
+    if (session.ansiBuffer.isAlternateScreen) {
+      session.ansiBuffer.exitAlternateScreen();
+    }
     session.lastExitMessage = '[shell exited]';
     _appendSessionLine(session, '[shell exited]', LineType.output);
     notifyListeners();
@@ -1797,14 +1862,20 @@ class TerminalSessionService extends ChangeNotifier {
 
   Future<bool> startRealPty(
     String sessionId, {
-    int cols = 80,
-    int rows = 24,
+    int? cols,
+    int? rows,
   }) async {
     final sessionIndex = _sessions.indexWhere((s) => s.id == sessionId);
     if (sessionIndex == -1) return false;
     final session = _sessions[sessionIndex];
     if (session.isRealPtyActive) return true;
     if (session.isPtyInitializing) return false;
+
+    final effectiveCols = (cols ?? session.lastResizeCols ?? 80).clamp(20, 400);
+    final effectiveRows = (rows ?? session.lastResizeRows ?? 24).clamp(8, 200);
+    session.lastResizeCols = effectiveCols;
+    session.lastResizeRows = effectiveRows;
+    session.ansiBuffer.resize(effectiveCols, effectiveRows);
 
     session.isPtyInitializing = true;
     notifyListeners();
@@ -1813,8 +1884,8 @@ class TerminalSessionService extends ChangeNotifier {
     try {
       final bool? started = await channel.invokeMethod('realPtyStart', {
         'sessionId': sessionId,
-        'cols': cols,
-        'rows': rows,
+        'cols': effectiveCols,
+        'rows': effectiveRows,
         'workingDirectory': await _safeInitialWorkingDirectory(session),
       });
       if (started == true) {
@@ -1832,6 +1903,47 @@ class TerminalSessionService extends ChangeNotifier {
       notifyListeners();
     }
     return false;
+  }
+
+  Future<bool> resizeRealPty(String sessionId, int cols, int rows) async {
+    final sessionIndex = _sessions.indexWhere((s) => s.id == sessionId);
+    if (sessionIndex == -1) return false;
+    final session = _sessions[sessionIndex];
+    final clampedCols = cols.clamp(20, 400);
+    final clampedRows = rows.clamp(8, 200);
+    if (session.lastResizeCols == clampedCols &&
+        session.lastResizeRows == clampedRows) {
+      return true;
+    }
+    session.lastResizeCols = clampedCols;
+    session.lastResizeRows = clampedRows;
+    session.ansiBuffer.resize(clampedCols, clampedRows);
+
+    if (!session.isRealPtyActive) {
+      return false;
+    }
+
+    final channel = const MethodChannel('com.termode/native_shell');
+    try {
+      final bool? resized = await channel.invokeMethod('realPtyResize', {
+        'sessionId': sessionId,
+        'cols': clampedCols,
+        'rows': clampedRows,
+      });
+      if (resized == true) {
+        session.lastResizeAt = DateTime.now();
+        session.lastResizeNotified = true;
+      }
+      return resized == true;
+    } catch (e) {
+      debugPrint('Error resizing real PTY: $e');
+      return false;
+    }
+  }
+
+  Future<void> notifyViewportSize(int cols, int rows) async {
+    if (_sessions.isEmpty) return;
+    await resizeRealPty(activeSession.id, cols, rows);
   }
 
   void appendErrorToSession(String sessionId, String error) {
@@ -1871,11 +1983,10 @@ class TerminalSessionService extends ChangeNotifier {
   }) {
     if (SettingsService().enableAnsiRenderer) {
       try {
-        final parser = AnsiParser(session.ansiBuffer);
         if (isError) {
-          parser.write('\u001B[31m$text\u001B[0m');
+          session.ansiParser.write('\u001B[31m$text\u001B[0m');
         } else {
-          parser.write(text);
+          session.ansiParser.write(text);
         }
       } catch (e) {
         debugPrint('ANSI parsing error: $e');

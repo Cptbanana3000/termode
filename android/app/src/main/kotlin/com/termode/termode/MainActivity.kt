@@ -14,6 +14,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class MainActivity: FlutterActivity() {
@@ -25,6 +26,7 @@ class MainActivity: FlutterActivity() {
     private val ptyProcesses = ConcurrentHashMap<String, Process>()
     private val realPtyMasterFds = ConcurrentHashMap<String, Int>()
     private val realPtyPids = ConcurrentHashMap<String, Int>()
+    private val realPtyExitFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
     data class BackgroundServerEntry(
         val id: String,
@@ -74,6 +76,7 @@ class MainActivity: FlutterActivity() {
     }
 
     override fun onDestroy() {
+        realPtyExitFlags.clear()
         for (masterFd in realPtyMasterFds.values) {
             try {
                 nativeClose(masterFd)
@@ -1965,10 +1968,6 @@ class MainActivity: FlutterActivity() {
                         result.success(false)
                         return@setMethodCallHandler
                     }
-                    if (realPtyMasterFds.isNotEmpty()) {
-                        result.error("LIMIT_EXCEEDED", "Termode currently limits native PTY prototype to 1 active session globally.", null)
-                        return@setMethodCallHandler
-                    }
 
                     try {
                         val homeDir = java.io.File(filesDir, "home")
@@ -2026,6 +2025,9 @@ class MainActivity: FlutterActivity() {
                             arrayOf(
                                 "PS1",
                                 "ENV",
+                                "COLORTERM",
+                                "LANG",
+                                "LC_ALL",
                                 "TERMODE_PROJECTS",
                                 "TERMODE_PREFIX",
                                 "TERMODE_WORKSPACES",
@@ -2034,6 +2036,7 @@ class MainActivity: FlutterActivity() {
                                 "TERMODE_CONFIG",
                                 "TERMODE_PREFERRED_CWD",
                                 "GIT_CONFIG_NOSYSTEM",
+                                "GIT_DISCOVERY_ACROSS_FILESYSTEM",
                                 "GIT_TEMPLATE_DIR",
                                 "XDG_CONFIG_HOME",
                                 "LD_LIBRARY_PATH",
@@ -2049,6 +2052,9 @@ class MainActivity: FlutterActivity() {
                             arrayOf(
                                 "termode:\$ ",
                                 java.io.File(usrDir, "termode-shell-helpers.sh").absolutePath,
+                                "truecolor",
+                                "C.UTF-8",
+                                "C.UTF-8",
                                 java.io.File(homeDir, "projects").absolutePath,
                                 usrDir.absolutePath,
                                 projectsDir.absolutePath,
@@ -2056,6 +2062,7 @@ class MainActivity: FlutterActivity() {
                                 cacheDir.absolutePath,
                                 configDir.absolutePath,
                                 workingDir.absolutePath,
+                                "1",
                                 "1",
                                 java.io.File(usrDir, "share/git-core/templates").absolutePath,
                                 configDir.absolutePath,
@@ -2091,11 +2098,13 @@ class MainActivity: FlutterActivity() {
 
                         realPtyMasterFds[sessionId] = masterFd
                         realPtyPids[sessionId] = pid
+                        val exitFlag = AtomicBoolean(false)
+                        realPtyExitFlags[sessionId] = exitFlag
 
                         // Read thread
                         thread {
                             try {
-                                val buffer = ByteArray(1024)
+                                val buffer = ByteArray(4096)
                                 while (true) {
                                     val currentFd = realPtyMasterFds[sessionId] ?: break
                                     val bytesRead = nativeRead(currentFd, buffer)
@@ -2115,16 +2124,7 @@ class MainActivity: FlutterActivity() {
                             } catch (e: Exception) {
                                 // ignore
                             } finally {
-                                val currentFd = realPtyMasterFds.remove(sessionId)
-                                val currentPid = realPtyPids.remove(sessionId)
-                                if (currentFd != null) {
-                                    nativeClose(currentFd)
-                                }
-                                if (currentFd != null || currentPid != null) {
-                                    Handler(Looper.getMainLooper()).post {
-                                        channel?.invokeMethod("realPtyExit", mapOf("sessionId" to sessionId))
-                                    }
-                                }
+                                cleanupRealPtySession(sessionId, notifyExit = true)
                             }
                         }
 
@@ -2135,16 +2135,7 @@ class MainActivity: FlutterActivity() {
                             } catch (e: Exception) {
                                 // ignore
                             } finally {
-                                val currentFd = realPtyMasterFds.remove(sessionId)
-                                val currentPid = realPtyPids.remove(sessionId)
-                                if (currentFd != null) {
-                                    nativeClose(currentFd)
-                                }
-                                if (currentFd != null || currentPid != null) {
-                                    Handler(Looper.getMainLooper()).post {
-                                        channel?.invokeMethod("realPtyExit", mapOf("sessionId" to sessionId))
-                                    }
-                                }
+                                cleanupRealPtySession(sessionId, notifyExit = true)
                             }
                         }
 
@@ -2171,10 +2162,16 @@ class MainActivity: FlutterActivity() {
                                 null
                             }
                         }
-                        result.success(mapOf("running" to true, "pid" to pid, "cwd" to cwd))
+                        result.success(mapOf("running" to true, "pid" to pid, "cwd" to cwd, "activeCount" to realPtyMasterFds.size))
                     } else {
-                        result.success(mapOf("running" to false, "pid" to -1, "cwd" to null))
+                        result.success(mapOf("running" to false, "pid" to -1, "cwd" to null, "activeCount" to realPtyMasterFds.size))
                     }
+                }
+                "realPtyActiveSessions" -> {
+                    val sessions = realPtyPids.map { (id, pid) ->
+                        mapOf("sessionId" to id, "pid" to pid)
+                    }
+                    result.success(sessions)
                 }
                 "realPtyGetCwd" -> {
                     val sessionId = call.argument<String>("sessionId")
@@ -2216,21 +2213,8 @@ class MainActivity: FlutterActivity() {
                         result.error("INVALID_ARGUMENTS", "Session ID was null", null)
                         return@setMethodCallHandler
                     }
-                    val masterFd = realPtyMasterFds.remove(sessionId)
-                    val pid = realPtyPids.remove(sessionId)
-                    if (masterFd != null) {
-                        nativeClose(masterFd)
-                        if (pid != null) {
-                            try {
-                                nativeKillProcessGroup(pid, 9)
-                            } catch (e: Exception) {
-                                // ignore
-                            }
-                        }
-                        result.success(true)
-                    } else {
-                        result.success(false)
-                    }
+                    val stopped = cleanupRealPtySession(sessionId, notifyExit = false)
+                    result.success(stopped)
                 }
                 "realPtySend" -> {
                     val sessionId = call.argument<String>("sessionId")
@@ -2345,6 +2329,34 @@ class MainActivity: FlutterActivity() {
                 }
             }
         }
+    }
+
+    private fun cleanupRealPtySession(sessionId: String, notifyExit: Boolean): Boolean {
+        val flag = realPtyExitFlags.remove(sessionId)
+        val masterFd = realPtyMasterFds.remove(sessionId)
+        val pid = realPtyPids.remove(sessionId)
+        if (masterFd == null && pid == null) {
+            return false
+        }
+        val shouldNotify = flag == null || flag.compareAndSet(false, true)
+        if (masterFd != null) {
+            try {
+                nativeClose(masterFd)
+            } catch (_: Exception) {
+            }
+        }
+        if (pid != null) {
+            try {
+                nativeKillProcessGroup(pid, 9)
+            } catch (_: Exception) {
+            }
+        }
+        if (notifyExit && shouldNotify) {
+            Handler(Looper.getMainLooper()).post {
+                channel?.invokeMethod("realPtyExit", mapOf("sessionId" to sessionId))
+            }
+        }
+        return true
     }
 
     private fun supportsDelete(childUri: Uri): Boolean {

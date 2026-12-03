@@ -28,6 +28,7 @@ class TerminalStyle {
   final bool bold;
   final bool dim;
   final bool underline;
+  final bool inverse;
 
   const TerminalStyle({
     this.foregroundColor,
@@ -35,6 +36,7 @@ class TerminalStyle {
     this.bold = false,
     this.dim = false,
     this.underline = false,
+    this.inverse = false,
   });
 
   TerminalStyle copyWith({
@@ -43,6 +45,7 @@ class TerminalStyle {
     bool? bold,
     bool? dim,
     bool? underline,
+    bool? inverse,
     bool clearForeground = false,
     bool clearBackground = false,
   }) {
@@ -56,6 +59,7 @@ class TerminalStyle {
       bold: bold ?? this.bold,
       dim: dim ?? this.dim,
       underline: underline ?? this.underline,
+      inverse: inverse ?? this.inverse,
     );
   }
 
@@ -68,9 +72,10 @@ class TerminalStyle {
           backgroundColor == other.backgroundColor &&
           bold == other.bold &&
           dim == other.dim &&
-          underline == other.underline;
+          underline == other.underline &&
+          inverse == other.inverse;
 
   @override
   int get hashCode =>
-      Object.hash(foregroundColor, backgroundColor, bold, dim, underline);
+      Object.hash(foregroundColor, backgroundColor, bold, dim, underline, inverse);
 }
