@@ -11,6 +11,21 @@ class PtyInputHelper {
   /// detect deletion when text length drops from 1 to 0.
   static const String rawSentinel = ' ';
 
+  static final Map<LogicalKeyboardKey, String> _functionKeySequences = {
+    LogicalKeyboardKey.f1: '\u001BOP',
+    LogicalKeyboardKey.f2: '\u001BOQ',
+    LogicalKeyboardKey.f3: '\u001BOR',
+    LogicalKeyboardKey.f4: '\u001BOS',
+    LogicalKeyboardKey.f5: '\u001B[15~',
+    LogicalKeyboardKey.f6: '\u001B[17~',
+    LogicalKeyboardKey.f7: '\u001B[18~',
+    LogicalKeyboardKey.f8: '\u001B[19~',
+    LogicalKeyboardKey.f9: '\u001B[20~',
+    LogicalKeyboardKey.f10: '\u001B[21~',
+    LogicalKeyboardKey.f11: '\u001B[23~',
+    LogicalKeyboardKey.f12: '\u001B[24~',
+  };
+
   bool _isSyncing = false;
 
   bool get isSyncing => _isSyncing;
@@ -254,7 +269,14 @@ class PtyInputHelper {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.tab) {
-      sessionService.sendRawRealPtyInput('\t');
+      sessionService.sendRawRealPtyInput(
+        HardwareKeyboard.instance.isShiftPressed ? '\u001B[Z' : '\t',
+      );
+      return KeyEventResult.handled;
+    }
+    final fnSeq = _functionKeySequences[key];
+    if (fnSeq != null) {
+      sessionService.sendRawRealPtyInput(fnSeq);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {

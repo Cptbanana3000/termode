@@ -433,20 +433,48 @@ class _TerminalScreenState extends State<TerminalScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: Text(
-                            session.name,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: isActive ? Colors.white : Colors.white54,
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              fontWeight: isActive
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
+                          constraints: const BoxConstraints(maxWidth: 160),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  session.name,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isActive
+                                        ? Colors.white
+                                        : Colors.white54,
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                    fontWeight: isActive
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                              ),
+                              if ((session.ptyTitle ?? session.cwdBasename) !=
+                                  null) ...[
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    '· ${session.ptyTitle ?? session.cwdBasename}',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isActive
+                                          ? Colors.white54
+                                          : Colors.white30,
+                                      fontFamily: 'monospace',
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -775,15 +803,61 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   leading: IconButton(
                     icon: const Icon(Icons.folder_outlined, color: Colors.white),
                     tooltip: 'Files & Projects',
-                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                    onPressed: () {
+                      if (_sessionService.sessions.isNotEmpty) {
+                        _sessionService.syncPtyCwd(_sessionService.activeSession);
+                      }
+                      _scaffoldKey.currentState?.openDrawer();
+                    },
                   ),
-                  title: const Text(
-                    'Termode',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontFamily: 'monospace',
-                      fontWeight: FontWeight.bold,
-                    ),
+                  title: ListenableBuilder(
+                    listenable: _sessionService,
+                    builder: (context, _) {
+                      final cwdLabel = _sessionService.sessions.isNotEmpty
+                          ? _sessionService.activeSession.cwdBasename
+                          : null;
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Termode',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          if (cwdLabel != null) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.12),
+                                  ),
+                                ),
+                                child: Text(
+                                  cwdLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white60,
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                   backgroundColor: const Color(0xFF1E1E1E),
                   elevation: 0,

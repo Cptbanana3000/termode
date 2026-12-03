@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/terminal_session_service.dart';
 
-class ExtraKeyboardRow extends StatelessWidget {
+class ExtraKeyboardRow extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final List<String> history;
@@ -42,40 +42,62 @@ class ExtraKeyboardRow extends StatelessWidget {
     this.onSendRawPtyInput,
   });
 
+  @override
+  State<ExtraKeyboardRow> createState() => _ExtraKeyboardRowState();
+}
+
+class _ExtraKeyboardRowState extends State<ExtraKeyboardRow> {
+  bool _showFnRow = false;
+
+  static const List<(String, String)> _fnKeys = [
+    ('F1', '\u001BOP'),
+    ('F2', '\u001BOQ'),
+    ('F3', '\u001BOR'),
+    ('F4', '\u001BOS'),
+    ('F5', '\u001B[15~'),
+    ('F6', '\u001B[17~'),
+    ('F7', '\u001B[18~'),
+    ('F8', '\u001B[19~'),
+    ('F9', '\u001B[20~'),
+    ('F10', '\u001B[21~'),
+    ('F11', '\u001B[23~'),
+    ('F12', '\u001B[24~'),
+  ];
+
   void _insertText(String val) {
-    final text = controller.text;
-    final selection = controller.selection;
+    final text = widget.controller.text;
+    final selection = widget.controller.selection;
     if (selection.isValid) {
       final start = selection.start;
       final end = selection.end;
       final newText = text.replaceRange(start, end, val);
-      controller.value = TextEditingValue(
+      widget.controller.value = TextEditingValue(
         text: newText,
         selection: TextSelection.collapsed(offset: start + val.length),
       );
     } else {
-      controller.text += val;
+      widget.controller.text += val;
     }
   }
 
   void _moveCursorLeft() {
-    final selection = controller.selection;
+    final selection = widget.controller.selection;
     if (selection.isValid &&
         selection.isCollapsed &&
         selection.baseOffset > 0) {
-      controller.selection = TextSelection.collapsed(
+      widget.controller.selection = TextSelection.collapsed(
         offset: selection.baseOffset - 1,
       );
     }
   }
 
   void _moveCursorRight() {
-    final text = controller.text;
-    final selection = controller.selection;
+    final text = widget.controller.text;
+    final selection = widget.controller.selection;
     if (selection.isValid &&
         selection.isCollapsed &&
         selection.baseOffset < text.length) {
-      controller.selection = TextSelection.collapsed(
+      widget.controller.selection = TextSelection.collapsed(
         offset: selection.baseOffset + 1,
       );
     }
@@ -99,15 +121,16 @@ class ExtraKeyboardRow extends StatelessWidget {
       );
       return;
     }
-    if (isPtyInteractionActive && (isRawModeActive || isAlternateScreen)) {
-      onSendRawPtyInput?.call(text);
+    if (widget.isPtyInteractionActive &&
+        (widget.isRawModeActive || widget.isAlternateScreen)) {
+      widget.onSendRawPtyInput?.call(text);
       return;
     }
     _insertText(text);
   }
 
   void _showHistoryBottomSheet(BuildContext context) {
-    if (history.isEmpty) {
+    if (widget.history.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No command history yet'),
@@ -147,9 +170,9 @@ class ExtraKeyboardRow extends StatelessWidget {
               Flexible(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: history.length,
+                  itemCount: widget.history.length,
                   itemBuilder: (context, index) {
-                    final cmd = history[history.length - 1 - index];
+                    final cmd = widget.history[widget.history.length - 1 - index];
                     return ListTile(
                       dense: true,
                       title: Text(
@@ -166,12 +189,12 @@ class ExtraKeyboardRow extends StatelessWidget {
                         size: 16,
                       ),
                       onTap: () {
-                        controller.text = cmd;
-                        controller.selection = TextSelection.collapsed(
+                        widget.controller.text = cmd;
+                        widget.controller.selection = TextSelection.collapsed(
                           offset: cmd.length,
                         );
                         Navigator.pop(context);
-                        focusNode.requestFocus();
+                        widget.focusNode.requestFocus();
                       },
                     );
                   },
@@ -186,131 +209,189 @@ class ExtraKeyboardRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: Colors.black,
-      height: 40,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        children: [
-          _buildButton(context, 'ESC', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B');
-            } else {
-              controller.clear();
-            }
-          }),
-          _buildButton(
-            context,
-            isCtrlActive ? 'CTRL*' : 'CTRL',
-            onCtrlToggle,
-            textColor: isCtrlActive ? const Color(0xFF5AF78E) : Colors.white,
-            backgroundColor: isCtrlActive ? const Color(0x223EEA7A) : null,
-          ),
-          _buildButton(
-            context,
-            isAltActive ? 'ALT*' : 'ALT',
-            onAltToggle ?? () {},
-            textColor: isAltActive ? const Color(0xFF5AF78E) : Colors.white,
-            backgroundColor: isAltActive ? const Color(0x223EEA7A) : null,
-          ),
-          if (isPtyInteractionActive && onRawToggle != null)
-            _buildButton(
-              context,
-              (isRawModeActive || isAlternateScreen) ? 'RAW*' : 'RAW',
-              isAlternateScreen ? () {} : onRawToggle!,
-              textColor: (isRawModeActive || isAlternateScreen)
-                  ? const Color(0xFF5AF78E)
-                  : Colors.white,
-              backgroundColor: (isRawModeActive || isAlternateScreen)
-                  ? const Color(0x223EEA7A)
-                  : null,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_showFnRow)
+          Container(
+            height: 34,
+            decoration: const BoxDecoration(
+              color: Color(0xFF09090B),
+              border: Border(top: BorderSide(color: Color(0xFF27272A))),
             ),
-          _buildButton(context, 'TAB', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\t');
-            } else {
-              onTabComplete();
-            }
-          }),
-          _buildButton(context, 'HOME', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B[H');
-            } else {
-              controller.selection = const TextSelection.collapsed(offset: 0);
-            }
-          }),
-          _buildButton(context, 'END', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B[F');
-            } else {
-              controller.selection = TextSelection.collapsed(
-                offset: controller.text.length,
-              );
-            }
-          }),
-          _buildButton(context, 'PGUP', () {
-            if (isPtyInteractionActive && isAlternateScreen) {
-              onSendRawPtyInput?.call('\u001B[5~');
-            } else {
-              onPageUp();
-            }
-          }),
-          _buildButton(context, 'PGDN', () {
-            if (isPtyInteractionActive && isAlternateScreen) {
-              onSendRawPtyInput?.call('\u001B[6~');
-            } else {
-              onPageDown();
-            }
-          }),
-          _buildButton(context, 'PASTE', () => _pasteFromClipboard(context)),
-          _buildButton(context, 'HIST', () => _showHistoryBottomSheet(context)),
-          _buildButton(context, '/', () {
-            if (isPtyInteractionActive &&
-                (isRawModeActive || isAlternateScreen)) {
-              onSendRawPtyInput?.call('/');
-            } else {
-              _insertText('/');
-            }
-          }),
-          _buildButton(context, '-', () {
-            if (isPtyInteractionActive &&
-                (isRawModeActive || isAlternateScreen)) {
-              onSendRawPtyInput?.call('-');
-            } else {
-              _insertText('-');
-            }
-          }),
-          _buildButton(context, 'UP', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B[A');
-            } else {
-              onHistoryUp();
-            }
-          }),
-          _buildButton(context, 'DN', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B[B');
-            } else {
-              onHistoryDown();
-            }
-          }),
-          _buildButton(context, 'LT', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B[D');
-            } else {
-              _moveCursorLeft();
-            }
-          }),
-          _buildButton(context, 'RT', () {
-            if (isPtyInteractionActive) {
-              onSendRawPtyInput?.call('\u001B[C');
-            } else {
-              _moveCursorRight();
-            }
-          }),
-        ],
-      ),
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              children: [
+                for (final fn in _fnKeys)
+                  _buildButton(context, fn.$1, () {
+                    if (widget.isPtyInteractionActive) {
+                      widget.onSendRawPtyInput?.call(fn.$2);
+                    }
+                  }),
+              ],
+            ),
+          ),
+        Container(
+          color: Colors.black,
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            children: [
+              _buildButton(context, 'ESC', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B');
+                } else {
+                  widget.controller.clear();
+                }
+              }),
+              _buildButton(
+                context,
+                widget.isCtrlActive ? 'CTRL*' : 'CTRL',
+                widget.onCtrlToggle,
+                textColor:
+                    widget.isCtrlActive ? const Color(0xFF5AF78E) : Colors.white,
+                backgroundColor:
+                    widget.isCtrlActive ? const Color(0x223EEA7A) : null,
+              ),
+              _buildButton(
+                context,
+                widget.isAltActive ? 'ALT*' : 'ALT',
+                widget.onAltToggle ?? () {},
+                textColor:
+                    widget.isAltActive ? const Color(0xFF5AF78E) : Colors.white,
+                backgroundColor:
+                    widget.isAltActive ? const Color(0x223EEA7A) : null,
+              ),
+              if (widget.isPtyInteractionActive && widget.onRawToggle != null)
+                _buildButton(
+                  context,
+                  (widget.isRawModeActive || widget.isAlternateScreen)
+                      ? 'RAW*'
+                      : 'RAW',
+                  widget.isAlternateScreen ? () {} : widget.onRawToggle!,
+                  textColor: (widget.isRawModeActive || widget.isAlternateScreen)
+                      ? const Color(0xFF5AF78E)
+                      : Colors.white,
+                  backgroundColor:
+                      (widget.isRawModeActive || widget.isAlternateScreen)
+                          ? const Color(0x223EEA7A)
+                          : null,
+                ),
+              _buildButton(context, 'TAB', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\t');
+                } else {
+                  widget.onTabComplete();
+                }
+              }),
+              _buildButton(context, 'HOME', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[H');
+                } else {
+                  widget.controller.selection =
+                      const TextSelection.collapsed(offset: 0);
+                }
+              }),
+              _buildButton(context, 'END', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[F');
+                } else {
+                  widget.controller.selection = TextSelection.collapsed(
+                    offset: widget.controller.text.length,
+                  );
+                }
+              }),
+              _buildButton(context, 'PGUP', () {
+                if (widget.isPtyInteractionActive && widget.isAlternateScreen) {
+                  widget.onSendRawPtyInput?.call('\u001B[5~');
+                } else {
+                  widget.onPageUp();
+                }
+              }),
+              _buildButton(context, 'PGDN', () {
+                if (widget.isPtyInteractionActive && widget.isAlternateScreen) {
+                  widget.onSendRawPtyInput?.call('\u001B[6~');
+                } else {
+                  widget.onPageDown();
+                }
+              }),
+              _buildButton(context, 'PASTE', () => _pasteFromClipboard(context)),
+              _buildButton(context, 'HIST', () => _showHistoryBottomSheet(context)),
+              _buildButton(context, '/', () {
+                if (widget.isPtyInteractionActive &&
+                    (widget.isRawModeActive || widget.isAlternateScreen)) {
+                  widget.onSendRawPtyInput?.call('/');
+                } else {
+                  _insertText('/');
+                }
+              }),
+              _buildButton(context, '-', () {
+                if (widget.isPtyInteractionActive &&
+                    (widget.isRawModeActive || widget.isAlternateScreen)) {
+                  widget.onSendRawPtyInput?.call('-');
+                } else {
+                  _insertText('-');
+                }
+              }),
+              _buildButton(context, 'UP', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[A');
+                } else {
+                  widget.onHistoryUp();
+                }
+              }),
+              _buildButton(context, 'DN', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[B');
+                } else {
+                  widget.onHistoryDown();
+                }
+              }),
+              _buildButton(context, 'LT', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[D');
+                } else {
+                  _moveCursorLeft();
+                }
+              }),
+              _buildButton(context, 'RT', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[C');
+                } else {
+                  _moveCursorRight();
+                }
+              }),
+              _buildButton(context, 'DEL', () {
+                if (widget.isPtyInteractionActive) {
+                  widget.onSendRawPtyInput?.call('\u001B[3~');
+                } else {
+                  final text = widget.controller.text;
+                  final sel = widget.controller.selection;
+                  if (sel.isValid && sel.isCollapsed && sel.baseOffset < text.length) {
+                    widget.controller.value = TextEditingValue(
+                      text: text.replaceRange(sel.baseOffset, sel.baseOffset + 1, ''),
+                      selection: TextSelection.collapsed(offset: sel.baseOffset),
+                    );
+                  }
+                }
+              }),
+              if (widget.isPtyInteractionActive)
+                _buildButton(context, 'S-TAB', () {
+                  widget.onSendRawPtyInput?.call('\u001B[Z');
+                }),
+              _buildButton(
+                context,
+                _showFnRow ? 'FN*' : 'FN',
+                () => setState(() => _showFnRow = !_showFnRow),
+                textColor: _showFnRow ? const Color(0xFF5AF78E) : Colors.white,
+                backgroundColor: _showFnRow ? const Color(0x223EEA7A) : null,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -324,7 +405,7 @@ class ExtraKeyboardRow extends StatelessWidget {
     return InkWell(
       onTap: () {
         onPressed();
-        focusNode.requestFocus();
+        widget.focusNode.requestFocus();
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12),

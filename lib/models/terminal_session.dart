@@ -33,11 +33,50 @@ class TerminalSession {
   bool hasAttemptedAutoStart = false;
   String? lastSentPtyInput;
   String? lastSentRealPtyInput;
+  String? ptyTitle;
+  void Function(String title)? onPtyTitle;
+  void Function(String workingDirectory)? onPtyWorkingDirectory;
   final TerminalEmulatorBuffer ansiBuffer = TerminalEmulatorBuffer();
-  late final AnsiParser ansiParser = AnsiParser(ansiBuffer);
+  late final AnsiParser ansiParser = AnsiParser(
+    ansiBuffer,
+    onTitleChanged: (title) {
+      ptyTitle = title.isEmpty ? null : title;
+      onPtyTitle?.call(title);
+    },
+    onWorkingDirectoryChanged: (dir) {
+      onPtyWorkingDirectory?.call(dir);
+    },
+  );
 
   bool get effectiveRawInput =>
       isPtyInteractionActive && (isRawInputMode || ansiBuffer.isAlternateScreen);
+
+  String? get activeWorkingDirectory =>
+      lastKnownWorkingDirectory ?? preferredWorkingDirectory;
+
+  String? get cwdBasename {
+    final cwd = activeWorkingDirectory;
+    if (cwd == null || cwd.trim().isEmpty) return null;
+    final trimmed = cwd.replaceAll(RegExp(r'[/\\]+$'), '');
+    if (trimmed.isEmpty) return '/';
+    final parts = trimmed.split(RegExp(r'[/\\]'));
+    return parts.isNotEmpty && parts.last.isNotEmpty ? parts.last : trimmed;
+  }
+
+  String formatShortCwd(String? homeDir) {
+    final cwd = activeWorkingDirectory;
+    if (cwd == null || cwd.trim().isEmpty) return '~';
+    final normCwd = cwd.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (homeDir != null && homeDir.isNotEmpty) {
+      final normHome =
+          homeDir.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+      if (normCwd == normHome) return '~';
+      if (normCwd.startsWith('$normHome/')) {
+        return '~${normCwd.substring(normHome.length)}';
+      }
+    }
+    return cwd;
+  }
 
   TerminalSession({
     required this.id,

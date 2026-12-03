@@ -6,9 +6,15 @@ import 'settings_service.dart';
 
 class AnsiParser {
   final TerminalEmulatorBuffer buffer;
+  final void Function(String title)? onTitleChanged;
+  final void Function(String workingDirectory)? onWorkingDirectoryChanged;
   String _pendingEscape = '';
 
-  AnsiParser(this.buffer);
+  AnsiParser(
+    this.buffer, {
+    this.onTitleChanged,
+    this.onWorkingDirectoryChanged,
+  });
 
   void clearPending() {
     _pendingEscape = '';
@@ -79,21 +85,27 @@ class AnsiParser {
             // OSC sequence: ESC ] ... (BEL 0x07 or ST ESC \)
             int pos = i + 2;
             int? seqEnd;
+            int? bodyEnd;
             while (pos < text.length) {
               final code = text.codeUnitAt(pos);
               if (code == 0x07) {
+                bodyEnd = pos;
                 seqEnd = pos + 1;
                 break;
               }
               if (code == 0x1B && pos + 1 < text.length && text[pos + 1] == '\\') {
+                bodyEnd = pos;
                 seqEnd = pos + 2;
                 break;
               }
               pos++;
             }
-            if (seqEnd != null) {
-              final payload = text.substring(i + 2, seqEnd);
-              final isStandardOsc = RegExp(r'^\d+;').hasMatch(payload);
+            if (seqEnd != null && bodyEnd != null) {
+              final body = text.substring(i + 2, bodyEnd);
+              final isStandardOsc = RegExp(r'^\d+;').hasMatch(body);
+              if (isStandardOsc) {
+                _handleOscPayload(body);
+              }
               if (isStandardOsc || !SettingsService().ansiDebugMode) {
                 i = seqEnd;
                 continue;
@@ -144,7 +156,10 @@ class AnsiParser {
         } else if (char == '\t') {
           buffer.writeChar('\t');
         } else {
-          buffer.writeChar(char);
+          final code = char.codeUnitAt(0);
+          if (code >= 0x20 && code != 0x7F) {
+            buffer.writeChar(char);
+          }
         }
         i++;
       }
@@ -178,9 +193,33 @@ class AnsiParser {
         } else if (char == '\t') {
           buffer.writeChar('\t');
         } else {
-          buffer.writeChar(char);
+          final code = char.codeUnitAt(0);
+          if (code >= 0x20 && code != 0x7F) {
+            buffer.writeChar(char);
+          }
         }
         i++;
+      }
+    }
+  }
+
+  void _handleOscPayload(String body) {
+    final semi = body.indexOf(';');
+    if (semi <= 0) return;
+    final code = body.substring(0, semi);
+    final value = body.substring(semi + 1).trim();
+    if (code == '0' || code == '2') {
+      onTitleChanged?.call(value);
+    } else if (code == '7' && value.isNotEmpty) {
+      String? decodedPath;
+      final uri = Uri.tryParse(value);
+      if (uri != null && uri.scheme == 'file') {
+        decodedPath = Uri.decodeFull(uri.path);
+      } else if (value.startsWith('/')) {
+        decodedPath = Uri.decodeFull(value);
+      }
+      if (decodedPath != null && decodedPath.isNotEmpty) {
+        onWorkingDirectoryChanged?.call(decodedPath);
       }
     }
   }

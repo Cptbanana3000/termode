@@ -11,6 +11,7 @@ import 'virtual_filesystem.dart';
 import 'persistence_service.dart';
 import 'settings_service.dart';
 import 'ansi_parser.dart';
+import 'file_explorer_service.dart';
 import 'preview_service.dart';
 import 'runtime_bootstrap_service.dart';
 import 'runtime_prefix_service.dart';
@@ -161,8 +162,45 @@ class TerminalSessionService extends ChangeNotifier {
       vfs: sessionVfs,
     );
 
+    _attachSessionCallbacks(session);
     _sessions.add(session);
     _trimSessionScrollback(session);
+  }
+
+  void _attachSessionCallbacks(TerminalSession session) {
+    session.onPtyTitle = (_) {
+      notifyListeners();
+    };
+    session.onPtyWorkingDirectory = (dir) {
+      _applyWorkingDirectory(session, dir);
+    };
+  }
+
+  bool _applyWorkingDirectory(
+    TerminalSession session,
+    String directory, {
+    bool syncExplorer = true,
+    bool notify = true,
+  }) {
+    final normalized = directory.trim();
+    if (normalized.isEmpty) return false;
+    final changed = session.preferredWorkingDirectory != normalized ||
+        session.lastKnownWorkingDirectory != normalized;
+    session.preferredWorkingDirectory = normalized;
+    session.lastKnownWorkingDirectory = normalized;
+    if (syncExplorer &&
+        _sessions.isNotEmpty &&
+        activeSession.id == session.id) {
+      final dirObj = Directory(normalized);
+      if (dirObj.existsSync()) {
+        FileExplorerService().setCurrentDirectory(dirObj);
+      }
+    }
+    if (changed && notify) {
+      _touchSession(session);
+      notifyListeners();
+    }
+    return changed;
   }
 
   void _touchSession(TerminalSession session) {
@@ -201,7 +239,10 @@ class TerminalSessionService extends ChangeNotifier {
     _touchSession(session);
   }
 
-  Future<String?> syncPtyCwd(TerminalSession session) async {
+  Future<String?> syncPtyCwd(
+    TerminalSession session, {
+    bool syncExplorer = true,
+  }) async {
     if (!session.isRealPtyActive && !session.isPtyInteractionActive) {
       return session.preferredWorkingDirectory;
     }
@@ -211,7 +252,11 @@ class TerminalSessionService extends ChangeNotifier {
         'sessionId': session.id,
       });
       if (res is String && res.isNotEmpty) {
-        session.preferredWorkingDirectory = res;
+        _applyWorkingDirectory(
+          session,
+          res,
+          syncExplorer: syncExplorer,
+        );
         return res;
       }
     } catch (_) {}
@@ -274,7 +319,9 @@ class TerminalSessionService extends ChangeNotifier {
     );
     if (workingDirectory != null) {
       session.preferredWorkingDirectory = workingDirectory;
+      session.lastKnownWorkingDirectory = workingDirectory;
     }
+    _attachSessionCallbacks(session);
     _sessions.add(session);
     notifyListeners();
     return session;
@@ -316,6 +363,17 @@ class TerminalSessionService extends ChangeNotifier {
   void setActiveSession(int index) {
     if (index >= 0 && index < _sessions.length) {
       _activeSessionIndex = index;
+      final session = _sessions[index];
+      final cwd = session.activeWorkingDirectory;
+      if (cwd != null && cwd.isNotEmpty) {
+        final dir = Directory(cwd);
+        if (dir.existsSync()) {
+          FileExplorerService().setCurrentDirectory(dir);
+        }
+      }
+      if (session.isRealPtyActive || session.isPtyInteractionActive) {
+        syncPtyCwd(session);
+      }
       notifyListeners();
       saveState();
     }
@@ -477,8 +535,7 @@ class TerminalSessionService extends ChangeNotifier {
       'sessionId': activeSession.id,
       'text': 'cd $quoted\n',
     });
-    activeSession.lastKnownWorkingDirectory = directory;
-    _touchSession(activeSession);
+    _applyWorkingDirectory(activeSession, directory, notify: true);
     await saveState();
   }
 
@@ -1054,8 +1111,11 @@ class TerminalSessionService extends ChangeNotifier {
           'text': command,
         });
 
-        if (firstToken == 'cd') {
-          Future.delayed(const Duration(milliseconds: 150), () {
+        if (firstToken == 'cd' ||
+            trimmed.contains('cd ') ||
+            trimmed.contains('pushd') ||
+            trimmed.contains('popd')) {
+          Future.delayed(const Duration(milliseconds: 180), () {
             syncPtyCwd(activeSession);
           });
         }
@@ -1216,6 +1276,7 @@ class TerminalSessionService extends ChangeNotifier {
             session.hasAttemptedAutoStart = false;
             session.ansiBuffer.clearScreen();
             session.ansiParser.clearPending();
+            _attachSessionCallbacks(session);
             _trimSessionScrollback(session);
             _sessions.add(session);
           }
@@ -1346,7 +1407,7 @@ class TerminalSessionService extends ChangeNotifier {
     notifyListeners();
   }
 
-  String sanitizePtyOutput(String text) {
+  String sanitizePtyOutput(String text, {bool preserveBell = false}) {
     final settings = SettingsService();
     final debugMode = settings.showControlCharsHex;
 
@@ -1354,6 +1415,7 @@ class TerminalSessionService extends ChangeNotifier {
     for (int i = 0; i < text.length; i++) {
       final codeUnit = text.codeUnitAt(i);
       // Useful characters to preserve:
+      // - BEL (0x07) only when requested for OSC termination before ANSI parsing
       // - backspace (0x08)
       // - tab (0x09)
       // - newline (0x0A)
@@ -1361,7 +1423,8 @@ class TerminalSessionService extends ChangeNotifier {
       // - ESC (0x1B)
       // - normal printable characters (0x20 to 0x7E)
       // - UTF-8 / multi-byte characters (codeUnit >= 0x80)
-      if (codeUnit == 0x08 ||
+      if ((preserveBell && !debugMode && codeUnit == 0x07) ||
+          codeUnit == 0x08 ||
           codeUnit == 0x09 ||
           codeUnit == 0x0A ||
           codeUnit == 0x0D ||
@@ -1397,7 +1460,7 @@ class TerminalSessionService extends ChangeNotifier {
       session.isShellActive = true;
     }
 
-    String sanitized = sanitizePtyOutput(text);
+    String sanitized = sanitizePtyOutput(text, preserveBell: true);
 
     if (isRealPty) {
       final filtered = _filterHelperReloadOutput(sessionId, sanitized);
@@ -1429,6 +1492,10 @@ class TerminalSessionService extends ChangeNotifier {
       } catch (e, stackTrace) {
         debugPrint('ANSI parsing error in _processPtyOutput: $e\n$stackTrace');
       }
+    }
+
+    if (!SettingsService().showControlCharsHex && sanitized.contains('\u0007')) {
+      sanitized = sanitized.replaceAll('\u0007', '');
     }
 
     // 2. Normalize CRLF and standalone CR to LF
@@ -1870,6 +1937,7 @@ class TerminalSessionService extends ChangeNotifier {
     session.isPtyInteractionActive = false;
     session.isRawInputMode = false;
     session.isLastLinePty = false;
+    session.ptyTitle = null;
     session.ansiParser.clearPending();
     if (session.ansiBuffer.isAlternateScreen) {
       session.ansiBuffer.exitAlternateScreen();

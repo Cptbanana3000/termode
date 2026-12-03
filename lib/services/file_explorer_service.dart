@@ -86,6 +86,8 @@ class FileExplorerService extends ChangeNotifier {
   Directory? _overrideHomeDir;
   Directory? _currentDirectory;
 
+  Directory? get currentDirectorySnapshot => _currentDirectory;
+
   @visibleForTesting
   set overrideHomeDir(Directory? dir) {
     _overrideHomeDir = dir;

@@ -33,14 +33,30 @@ class _FileExplorerDrawerState extends State<FileExplorerDrawer> {
   @override
   void initState() {
     super.initState();
+    _service.addListener(_onServiceDirectoryChanged);
     _loadDirectory();
+  }
+
+  @override
+  void dispose() {
+    _service.removeListener(_onServiceDirectoryChanged);
+    super.dispose();
+  }
+
+  void _onServiceDirectoryChanged() {
+    final next = _service.currentDirectorySnapshot;
+    if (mounted && next != null && next.path != _currentDir?.path) {
+      _loadDirectory(next);
+    }
   }
 
   Future<void> _loadDirectory([Directory? dir]) async {
     setState(() => _isLoading = true);
     final target = dir ?? await _service.getCurrentDirectory();
     _currentDir = target;
-    _service.setCurrentDirectory(target);
+    if (_service.currentDirectorySnapshot?.path != target.path) {
+      _service.setCurrentDirectory(target);
+    }
 
     final items = await _service.listDirectory(
       directory: target,
