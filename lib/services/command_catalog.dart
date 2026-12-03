@@ -272,6 +272,7 @@ const List<String> kTermodeCommands = [
   'enter-pty-mode',
   'exit-pty-mode',
   'real-pty-mode-status',
+  'raw-mode',
   'termode-shell',
   'stop-shell',
   'default-shell',

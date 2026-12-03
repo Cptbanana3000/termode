@@ -4,6 +4,7 @@ import '../models/terminal_line.dart';
 import '../services/settings_service.dart';
 
 import '../models/terminal_cell.dart';
+import '../services/pty_input_helper.dart';
 import '../services/terminal_session_service.dart';
 import 'blinking_cursor.dart';
 
@@ -33,6 +34,7 @@ class TerminalView extends StatefulWidget {
 
 class _TerminalViewState extends State<TerminalView> {
   final GlobalKey _ptyInputKey = GlobalKey();
+  bool _wasAltScreen = false;
 
   Widget _buildPtyTextField(TextStyle baseStyle) {
     return KeyedSubtree(
@@ -41,6 +43,8 @@ class _TerminalViewState extends State<TerminalView> {
         controller: widget.textController,
         focusNode: widget.focusNode,
         showCursor: false,
+        autocorrect: false,
+        enableSuggestions: false,
         style: baseStyle.copyWith(color: Colors.transparent),
         decoration: const InputDecoration(
           border: InputBorder.none,
@@ -50,8 +54,13 @@ class _TerminalViewState extends State<TerminalView> {
         textInputAction: TextInputAction.send,
         onEditingComplete: () {},
         onSubmitted: (value) {
+          final sessionService = TerminalSessionService();
+          final isRawActive = sessionService.sessions.isNotEmpty &&
+              sessionService.activeSession.effectiveRawInput;
           widget.onSubmit(value);
-          widget.textController.clear();
+          if (!isRawActive) {
+            widget.textController.clear();
+          }
           widget.focusNode.requestFocus();
         },
       ),
@@ -179,6 +188,19 @@ class _TerminalViewState extends State<TerminalView> {
               });
             }
 
+            final isAltScreen =
+                useAnsi && ansiBuffer != null && ansiBuffer.isAlternateScreen;
+            if (_wasAltScreen && !isAltScreen) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (widget.scrollController.hasClients) {
+                  widget.scrollController.jumpTo(
+                    widget.scrollController.position.maxScrollExtent,
+                  );
+                }
+              });
+            }
+            _wasAltScreen = isAltScreen;
+
             if (useAnsi && ansiBuffer != null && ansiBuffer.isAlternateScreen) {
               final viewportStart = ansiBuffer.viewportStart;
               final visibleRows = ansiBuffer.rows.sublist(viewportStart);
@@ -192,7 +214,7 @@ class _TerminalViewState extends State<TerminalView> {
                   child: Stack(
                     children: [
                       ListView.builder(
-                        controller: widget.scrollController,
+                        primary: false,
                         itemCount: visibleRows.length,
                         itemBuilder: (context, index) {
                           final row = visibleRows[index];
@@ -371,21 +393,27 @@ class _TerminalViewState extends State<TerminalView> {
         sessionService.activeSession.isPtyInteractionActive;
 
     if (isPty) {
+      final isRawActive = sessionService.activeSession.effectiveRawInput;
       return ListenableBuilder(
         listenable: Listenable.merge([widget.textController, widget.focusNode]),
         builder: (context, _) {
           final hasFocus = widget.focusNode.hasFocus;
-          final isEmpty = widget.textController.text.isEmpty;
-          final text = widget.textController.text;
+          final rawText = widget.textController.text;
+          final displayText = PtyInputHelper.visiblePromptText(
+            rawText,
+            isRawActive: isRawActive,
+          );
+          final isEmpty = displayText.isEmpty;
           final selection = widget.textController.selection;
 
-          String leftText = text;
+          String leftText = displayText;
           String rightText = '';
-          if (selection.isValid &&
+          if (!isRawActive &&
+              selection.isValid &&
               selection.baseOffset >= 0 &&
-              selection.baseOffset <= text.length) {
-            leftText = text.substring(0, selection.baseOffset);
-            rightText = text.substring(selection.baseOffset);
+              selection.baseOffset <= rawText.length) {
+            leftText = rawText.substring(0, selection.baseOffset);
+            rightText = rawText.substring(selection.baseOffset);
           }
 
           return Padding(

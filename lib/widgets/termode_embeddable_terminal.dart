@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/terminal_line.dart';
 import '../models/terminal_session.dart';
+import '../services/pty_input_helper.dart';
 import '../services/settings_service.dart';
 import '../services/terminal_session_service.dart';
 import 'extra_keyboard_row.dart';
@@ -149,10 +150,12 @@ class TermodeEmbeddableTerminal extends StatefulWidget {
 
 class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   final TerminalSessionService _sessionService = TerminalSessionService();
+  final PtyInputHelper _ptyInputHelper = PtyInputHelper();
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _isCtrlActive = false;
+  bool _isAltActive = false;
   Offset? _pointerDownPosition;
 
   @override
@@ -165,9 +168,19 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
       _sessionService.activeSession.lastKnownWorkingDirectory =
           widget.initialWorkingDirectory;
     }
-    _sessionService.addListener(_scrollToBottom);
+    _sessionService.addListener(_onSessionChanged);
     _textController.addListener(_onTextChanged);
     _setupFocusNodeKeyListener();
+  }
+
+  void _onSessionChanged() {
+    if (_sessionService.sessions.isNotEmpty) {
+      _ptyInputHelper.syncControllerForMode(
+        _textController,
+        isRawActive: _sessionService.activeSession.effectiveRawInput,
+      );
+    }
+    _scrollToBottom();
   }
 
   @override
@@ -189,7 +202,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   @override
   void dispose() {
     widget.controller?._detach();
-    _sessionService.removeListener(_scrollToBottom);
+    _sessionService.removeListener(_onSessionChanged);
     _textController.removeListener(_onTextChanged);
     _scrollController.dispose();
     _textController.dispose();
@@ -197,114 +210,39 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
     super.dispose();
   }
 
-  void _onTextChanged() {
-    if (_sessionService.activeSession.isPtyInteractionActive && _isCtrlActive) {
-      final text = _textController.text;
-      if (text.isNotEmpty) {
-        final lastChar = text.characters.last.toLowerCase();
-        if (lastChar == 'c') {
-          _sessionService.sendRealPtyCtrlC();
-        } else if (lastChar == 'd') {
-          _sessionService.sendRealPtyCtrlD();
-        } else if (lastChar.length == 1 &&
-            lastChar.codeUnitAt(0) >= 97 &&
-            lastChar.codeUnitAt(0) <= 122) {
-          _sessionService.sendRawRealPtyInput(
-            String.fromCharCode(lastChar.codeUnitAt(0) - 96),
-          );
-        } else {
-          _sessionService.sendRawRealPtyInput(lastChar);
-        }
-        _textController.clear();
-        setState(() {
-          _isCtrlActive = false;
-        });
-      }
+  void _clearLatchedModifiers() {
+    if (_isCtrlActive || _isAltActive) {
+      setState(() {
+        _isCtrlActive = false;
+        _isAltActive = false;
+      });
     }
+  }
+
+  void _onTextChanged() {
+    _ptyInputHelper.handleTextChanged(
+      controller: _textController,
+      sessionService: _sessionService,
+      isCtrlActive: _isCtrlActive,
+      isAltActive: _isAltActive,
+      clearModifiers: _clearLatchedModifiers,
+    );
   }
 
   void _setupFocusNodeKeyListener() {
     _focusNode.onKeyEvent = (FocusNode node, KeyEvent event) {
-      if (!_sessionService.activeSession.isPtyInteractionActive) {
-        return KeyEventResult.ignored;
-      }
-
-      if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final key = event.logicalKey;
-        final isControlPressed = HardwareKeyboard.instance.isControlPressed;
-
-        if (isControlPressed || _isCtrlActive) {
-          if (key == LogicalKeyboardKey.keyC) {
-            _sessionService.sendRealPtyCtrlC();
-            if (_isCtrlActive) {
-              setState(() {
-                _isCtrlActive = false;
-              });
-            }
-            return KeyEventResult.handled;
-          }
-          if (key == LogicalKeyboardKey.keyD) {
-            _sessionService.sendRealPtyCtrlD();
-            if (_isCtrlActive) {
-              setState(() {
-                _isCtrlActive = false;
-              });
-            }
-            return KeyEventResult.handled;
-          }
-          final keyId = key.keyId;
-          if (keyId >= LogicalKeyboardKey.keyA.keyId &&
-              keyId <= LogicalKeyboardKey.keyZ.keyId) {
-            final controlCode = (keyId - LogicalKeyboardKey.keyA.keyId) + 1;
-            _sessionService.sendRawRealPtyInput(
-              String.fromCharCode(controlCode),
-            );
-            if (_isCtrlActive) {
-              setState(() {
-                _isCtrlActive = false;
-              });
-            }
-            return KeyEventResult.handled;
-          }
-        }
-
-        if (key == LogicalKeyboardKey.arrowUp) {
-          _sessionService.sendRawRealPtyInput('\x1b[A');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.arrowDown) {
-          _sessionService.sendRawRealPtyInput('\x1b[B');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.arrowRight) {
-          _sessionService.sendRawRealPtyInput('\x1b[C');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.arrowLeft) {
-          _sessionService.sendRawRealPtyInput('\x1b[D');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.home) {
-          _sessionService.sendRawRealPtyInput('\x1b[H');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.end) {
-          _sessionService.sendRawRealPtyInput('\x1b[F');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.pageUp) {
-          _sessionService.sendRawRealPtyInput('\x1b[5~');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.pageDown) {
-          _sessionService.sendRawRealPtyInput('\x1b[6~');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.tab) {
-          _sessionService.sendRawRealPtyInput('\t');
-          return KeyEventResult.handled;
-        } else if (key == LogicalKeyboardKey.escape) {
-          _sessionService.sendRawRealPtyInput('\x1b');
-          return KeyEventResult.handled;
-        }
-      }
-      return KeyEventResult.ignored;
+      return _ptyInputHelper.handleKeyEvent(
+        event: event,
+        sessionService: _sessionService,
+        isCtrlActive: _isCtrlActive,
+        isAltActive: _isAltActive,
+        clearModifiers: _clearLatchedModifiers,
+      );
     };
   }
 
   void _scrollToBottom() {
+    if (_sessionService.activeSession.ansiBuffer.isAlternateScreen) return;
     if (_scrollController.hasClients) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollController.hasClients) {
@@ -316,17 +254,23 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
 
   Future<void> _handleCommandSubmit(String text) async {
     final active = _sessionService.activeSession;
-    if (active.isPtyInteractionActive) {
-      if (text.isEmpty) {
-        _sessionService.sendRawRealPtyInput('\n');
-      } else {
-        await _sessionService.executeCommand(text);
-      }
-    } else {
-      await _sessionService.executeCommand(text);
-    }
-    _textController.clear();
-    _focusNode.requestFocus();
+    _ptyInputHelper.handleSubmit(
+      value: text,
+      controller: _textController,
+      focusNode: _focusNode,
+      sessionService: _sessionService,
+      onLineSubmit: (line) {
+        if (active.isPtyInteractionActive) {
+          if (line.isEmpty) {
+            _sessionService.sendRawRealPtyInput('\n');
+          } else {
+            _sessionService.executeCommand(line);
+          }
+        } else {
+          _sessionService.executeCommand(line);
+        }
+      },
+    );
     if (widget.onCommandExecuted != null) {
       final lastLine = active.lines.isNotEmpty ? active.lines.last.text : '';
       widget.onCommandExecuted!(text, lastLine);
@@ -425,7 +369,20 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                   onCtrlToggle: () {
                     setState(() {
                       _isCtrlActive = !_isCtrlActive;
+                      if (_isCtrlActive) _isAltActive = false;
                     });
+                  },
+                  isAltActive: _isAltActive,
+                  onAltToggle: () {
+                    setState(() {
+                      _isAltActive = !_isAltActive;
+                      if (_isAltActive) _isCtrlActive = false;
+                    });
+                  },
+                  isRawModeActive: session.isRawInputMode,
+                  isAlternateScreen: session.ansiBuffer.isAlternateScreen,
+                  onRawToggle: () {
+                    _sessionService.toggleActiveRawInputMode();
                   },
                   onSendRawPtyInput: (val) {
                     _sessionService.sendRawRealPtyInput(val);

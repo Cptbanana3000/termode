@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/terminal_session_service.dart';
+import '../services/pty_input_helper.dart';
 import '../services/settings_service.dart';
 import '../services/dev_server_service.dart';
 import '../services/port_monitor_service.dart';
@@ -25,20 +26,32 @@ class TerminalScreen extends StatefulWidget {
 class _TerminalScreenState extends State<TerminalScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TerminalSessionService _sessionService = TerminalSessionService();
+  final PtyInputHelper _ptyInputHelper = PtyInputHelper();
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _isCtrlActive = false;
+  bool _isAltActive = false;
   Offset? _pointerDownPosition;
 
   @override
   void initState() {
     super.initState();
-    _sessionService.addListener(_scrollToBottom);
+    _sessionService.addListener(_onSessionChanged);
     _textController.addListener(_onTextChanged);
     _setupFocusNodeKeyListener();
     DevServerService().listServers();
     PortMonitorService().startAutoScan();
+  }
+
+  void _onSessionChanged() {
+    if (_sessionService.sessions.isNotEmpty) {
+      _ptyInputHelper.syncControllerForMode(
+        _textController,
+        isRawActive: _sessionService.activeSession.effectiveRawInput,
+      );
+    }
+    _scrollToBottom();
   }
 
   void _showDevServersModal(BuildContext context, List<DevServerInfo> servers) {
@@ -230,7 +243,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   @override
   void dispose() {
     PortMonitorService().stopAutoScan();
-    _sessionService.removeListener(_scrollToBottom);
+    _sessionService.removeListener(_onSessionChanged);
     _textController.removeListener(_onTextChanged);
     _sessionService.dispose();
     _scrollController.dispose();
@@ -239,116 +252,39 @@ class _TerminalScreenState extends State<TerminalScreen> {
     super.dispose();
   }
 
-  void _onTextChanged() {
-    if (_sessionService.activeSession.isPtyInteractionActive && _isCtrlActive) {
-      final text = _textController.text;
-      if (text.isNotEmpty) {
-        final lastChar = text.characters.last.toLowerCase();
-        if (lastChar == 'c') {
-          _sessionService.sendRealPtyCtrlC();
-        } else if (lastChar == 'd') {
-          _sessionService.sendRealPtyCtrlD();
-        } else if (lastChar.length == 1 &&
-            lastChar.codeUnitAt(0) >= 97 &&
-            lastChar.codeUnitAt(0) <= 122) {
-          _sessionService.sendRawRealPtyInput(
-            String.fromCharCode(lastChar.codeUnitAt(0) - 96),
-          );
-        } else {
-          _sessionService.sendRawRealPtyInput(lastChar);
-        }
-        _textController.clear();
-        setState(() {
-          _isCtrlActive = false;
-        });
-      }
+  void _clearLatchedModifiers() {
+    if (_isCtrlActive || _isAltActive) {
+      setState(() {
+        _isCtrlActive = false;
+        _isAltActive = false;
+      });
     }
+  }
+
+  void _onTextChanged() {
+    _ptyInputHelper.handleTextChanged(
+      controller: _textController,
+      sessionService: _sessionService,
+      isCtrlActive: _isCtrlActive,
+      isAltActive: _isAltActive,
+      clearModifiers: _clearLatchedModifiers,
+    );
   }
 
   void _setupFocusNodeKeyListener() {
     _focusNode.onKeyEvent = (FocusNode node, KeyEvent event) {
-      if (!_sessionService.activeSession.isPtyInteractionActive) {
-        return KeyEventResult.ignored;
-      }
-
-      if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final key = event.logicalKey;
-        final isControlPressed = HardwareKeyboard.instance.isControlPressed;
-
-        if (isControlPressed || _isCtrlActive) {
-          if (key == LogicalKeyboardKey.keyC) {
-            _sessionService.sendRealPtyCtrlC();
-            if (_isCtrlActive) {
-              setState(() {
-                _isCtrlActive = false;
-              });
-            }
-            return KeyEventResult.handled;
-          }
-          if (key == LogicalKeyboardKey.keyD) {
-            _sessionService.sendRealPtyCtrlD();
-            if (_isCtrlActive) {
-              setState(() {
-                _isCtrlActive = false;
-              });
-            }
-            return KeyEventResult.handled;
-          }
-          final keyId = key.keyId;
-          if (keyId >= LogicalKeyboardKey.keyA.keyId &&
-              keyId <= LogicalKeyboardKey.keyZ.keyId) {
-            final controlCode = (keyId - LogicalKeyboardKey.keyA.keyId) + 1;
-            _sessionService.sendRawRealPtyInput(
-              String.fromCharCode(controlCode),
-            );
-            if (_isCtrlActive) {
-              setState(() {
-                _isCtrlActive = false;
-              });
-            }
-            return KeyEventResult.handled;
-          }
-        }
-
-        if (key == LogicalKeyboardKey.escape) {
-          _sessionService.sendRawRealPtyInput('\u001B');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.tab) {
-          _sessionService.sendRawRealPtyInput('\t');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowUp) {
-          _sessionService.sendRawRealPtyInput('\u001B[A');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowDown) {
-          _sessionService.sendRawRealPtyInput('\u001B[B');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowLeft) {
-          _sessionService.sendRawRealPtyInput('\u001B[D');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowRight) {
-          _sessionService.sendRawRealPtyInput('\u001B[C');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.home) {
-          _sessionService.sendRawRealPtyInput('\u001B[H');
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.end) {
-          _sessionService.sendRawRealPtyInput('\u001B[F');
-          return KeyEventResult.handled;
-        }
-      }
-
-      return KeyEventResult.ignored;
+      return _ptyInputHelper.handleKeyEvent(
+        event: event,
+        sessionService: _sessionService,
+        isCtrlActive: _isCtrlActive,
+        isAltActive: _isAltActive,
+        clearModifiers: _clearLatchedModifiers,
+      );
     };
   }
 
   void _scrollToBottom() {
+    if (_sessionService.activeSession.ansiBuffer.isAlternateScreen) return;
     if (_scrollController.hasClients) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_scrollController.hasClients) return;
@@ -951,7 +887,15 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               focusNode: _focusNode,
                               prompt: _sessionService.currentPrompt,
                               onSubmit: (val) {
-                                _sessionService.executeCommand(val);
+                                _ptyInputHelper.handleSubmit(
+                                  value: val,
+                                  controller: _textController,
+                                  focusNode: _focusNode,
+                                  sessionService: _sessionService,
+                                  onLineSubmit: (line) {
+                                    _sessionService.executeCommand(line);
+                                  },
+                                );
                               },
                             ),
                           ),
@@ -1030,7 +974,24 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           onCtrlToggle: () {
                             setState(() {
                               _isCtrlActive = !_isCtrlActive;
+                              if (_isCtrlActive) _isAltActive = false;
                             });
+                          },
+                          isAltActive: _isAltActive,
+                          onAltToggle: () {
+                            setState(() {
+                              _isAltActive = !_isAltActive;
+                              if (_isAltActive) _isCtrlActive = false;
+                            });
+                          },
+                          isRawModeActive:
+                              _sessionService.activeSession.isRawInputMode,
+                          isAlternateScreen: _sessionService
+                              .activeSession
+                              .ansiBuffer
+                              .isAlternateScreen,
+                          onRawToggle: () {
+                            _sessionService.toggleActiveRawInputMode();
                           },
                           onSendRawPtyInput: (val) {
                             _sessionService.sendRawRealPtyInput(val);

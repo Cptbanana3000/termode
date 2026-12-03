@@ -6706,6 +6706,45 @@ class CommandService {
           return CommandResult(output: 'PTY Interaction Mode: INACTIVE');
         }
 
+      case 'raw-mode':
+        final sessionService = TerminalSessionService();
+        final sessionIndex = sessionService.sessions.indexWhere(
+          (s) => s.id == sessionId,
+        );
+        if (sessionIndex == -1) {
+          return CommandResult(
+            output: 'Error: Session not found.',
+            isError: true,
+          );
+        }
+        final session = sessionService.sessions[sessionIndex];
+        final arg = args.isNotEmpty ? args[0].toLowerCase() : 'status';
+        if (arg == 'on' || arg == 'enable') {
+          sessionService.setRawInputMode(sessionId, true);
+          return CommandResult(
+            output: 'Raw PTY Keystroke Mode: ENABLED (keystrokes stream live).',
+          );
+        } else if (arg == 'off' || arg == 'disable') {
+          sessionService.setRawInputMode(sessionId, false);
+          return CommandResult(
+            output: 'Raw PTY Keystroke Mode: DISABLED (line-buffered prompt).',
+          );
+        } else if (arg == 'toggle') {
+          final next = !session.isRawInputMode;
+          sessionService.setRawInputMode(sessionId, next);
+          return CommandResult(
+            output:
+                'Raw PTY Keystroke Mode: ${next ? 'ENABLED' : 'DISABLED'}.',
+          );
+        } else {
+          return CommandResult(
+            output:
+                'Raw PTY Keystroke Mode: ${session.isRawInputMode ? 'ENABLED' : 'DISABLED'}'
+                '${session.ansiBuffer.isAlternateScreen ? ' (Alternate Screen auto-raw ACTIVE)' : ''}\n'
+                'Usage: raw-mode <on|off|toggle|status>',
+          );
+        }
+
       case 'runtime-tools':
         if (args.isEmpty) {
           return CommandResult(

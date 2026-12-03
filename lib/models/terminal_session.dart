@@ -27,6 +27,7 @@ class TerminalSession {
   bool isShellActive = false;
   bool isRealPtyActive = false;
   bool isPtyInteractionActive = false;
+  bool isRawInputMode = false;
   bool isLastLinePty = false;
   bool isPtyInitializing = false;
   bool hasAttemptedAutoStart = false;
@@ -34,6 +35,9 @@ class TerminalSession {
   String? lastSentRealPtyInput;
   final TerminalEmulatorBuffer ansiBuffer = TerminalEmulatorBuffer();
   late final AnsiParser ansiParser = AnsiParser(ansiBuffer);
+
+  bool get effectiveRawInput =>
+      isPtyInteractionActive && (isRawInputMode || ansiBuffer.isAlternateScreen);
 
   TerminalSession({
     required this.id,

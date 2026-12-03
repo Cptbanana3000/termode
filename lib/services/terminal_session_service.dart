@@ -934,6 +934,7 @@ class TerminalSessionService extends ChangeNotifier {
         'copy-last',
         'copy-session',
         'paste-force',
+        'raw-mode',
       };
 
       bool isHostCommand = hostCommands.contains(firstToken);
@@ -1323,9 +1324,26 @@ class TerminalSessionService extends ChangeNotifier {
       session.isPtyInteractionActive = active;
       if (active) {
         session.isLastLinePty = false;
+      } else {
+        session.isRawInputMode = false;
       }
       notifyListeners();
     }
+  }
+
+  void setRawInputMode(String sessionId, bool enabled) {
+    final sessionIndex = _sessions.indexWhere((s) => s.id == sessionId);
+    if (sessionIndex != -1) {
+      _sessions[sessionIndex].isRawInputMode = enabled;
+      notifyListeners();
+    }
+  }
+
+  void toggleActiveRawInputMode() {
+    if (_sessions.isEmpty) return;
+    final session = activeSession;
+    session.isRawInputMode = !session.isRawInputMode;
+    notifyListeners();
   }
 
   String sanitizePtyOutput(String text) {
@@ -1850,6 +1868,7 @@ class TerminalSessionService extends ChangeNotifier {
     final session = _sessions[sessionIndex];
     session.isRealPtyActive = false;
     session.isPtyInteractionActive = false;
+    session.isRawInputMode = false;
     session.isLastLinePty = false;
     session.ansiParser.clearPending();
     if (session.ansiBuffer.isAlternateScreen) {

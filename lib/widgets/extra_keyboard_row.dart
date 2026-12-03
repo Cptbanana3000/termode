@@ -14,6 +14,11 @@ class ExtraKeyboardRow extends StatelessWidget {
   final bool isPtyInteractionActive;
   final bool isCtrlActive;
   final VoidCallback onCtrlToggle;
+  final bool isAltActive;
+  final VoidCallback? onAltToggle;
+  final bool isRawModeActive;
+  final VoidCallback? onRawToggle;
+  final bool isAlternateScreen;
   final ValueChanged<String>? onSendRawPtyInput;
 
   const ExtraKeyboardRow({
@@ -29,6 +34,11 @@ class ExtraKeyboardRow extends StatelessWidget {
     required this.isPtyInteractionActive,
     required this.isCtrlActive,
     required this.onCtrlToggle,
+    this.isAltActive = false,
+    this.onAltToggle,
+    this.isRawModeActive = false,
+    this.onRawToggle,
+    this.isAlternateScreen = false,
     this.onSendRawPtyInput,
   });
 
@@ -87,6 +97,10 @@ class ExtraKeyboardRow extends StatelessWidget {
           behavior: SnackBarBehavior.floating,
         ),
       );
+      return;
+    }
+    if (isPtyInteractionActive && (isRawModeActive || isAlternateScreen)) {
+      onSendRawPtyInput?.call(text);
       return;
     }
     _insertText(text);
@@ -193,7 +207,25 @@ class ExtraKeyboardRow extends StatelessWidget {
             textColor: isCtrlActive ? const Color(0xFF5AF78E) : Colors.white,
             backgroundColor: isCtrlActive ? const Color(0x223EEA7A) : null,
           ),
-          _buildButton(context, 'ALT', () {}),
+          _buildButton(
+            context,
+            isAltActive ? 'ALT*' : 'ALT',
+            onAltToggle ?? () {},
+            textColor: isAltActive ? const Color(0xFF5AF78E) : Colors.white,
+            backgroundColor: isAltActive ? const Color(0x223EEA7A) : null,
+          ),
+          if (isPtyInteractionActive && onRawToggle != null)
+            _buildButton(
+              context,
+              (isRawModeActive || isAlternateScreen) ? 'RAW*' : 'RAW',
+              isAlternateScreen ? () {} : onRawToggle!,
+              textColor: (isRawModeActive || isAlternateScreen)
+                  ? const Color(0xFF5AF78E)
+                  : Colors.white,
+              backgroundColor: (isRawModeActive || isAlternateScreen)
+                  ? const Color(0x223EEA7A)
+                  : null,
+            ),
           _buildButton(context, 'TAB', () {
             if (isPtyInteractionActive) {
               onSendRawPtyInput?.call('\t');
@@ -217,12 +249,38 @@ class ExtraKeyboardRow extends StatelessWidget {
               );
             }
           }),
-          _buildButton(context, 'PGUP', onPageUp),
-          _buildButton(context, 'PGDN', onPageDown),
+          _buildButton(context, 'PGUP', () {
+            if (isPtyInteractionActive && isAlternateScreen) {
+              onSendRawPtyInput?.call('\u001B[5~');
+            } else {
+              onPageUp();
+            }
+          }),
+          _buildButton(context, 'PGDN', () {
+            if (isPtyInteractionActive && isAlternateScreen) {
+              onSendRawPtyInput?.call('\u001B[6~');
+            } else {
+              onPageDown();
+            }
+          }),
           _buildButton(context, 'PASTE', () => _pasteFromClipboard(context)),
           _buildButton(context, 'HIST', () => _showHistoryBottomSheet(context)),
-          _buildButton(context, '/', () => _insertText('/')),
-          _buildButton(context, '-', () => _insertText('-')),
+          _buildButton(context, '/', () {
+            if (isPtyInteractionActive &&
+                (isRawModeActive || isAlternateScreen)) {
+              onSendRawPtyInput?.call('/');
+            } else {
+              _insertText('/');
+            }
+          }),
+          _buildButton(context, '-', () {
+            if (isPtyInteractionActive &&
+                (isRawModeActive || isAlternateScreen)) {
+              onSendRawPtyInput?.call('-');
+            } else {
+              _insertText('-');
+            }
+          }),
           _buildButton(context, 'UP', () {
             if (isPtyInteractionActive) {
               onSendRawPtyInput?.call('\u001B[A');
