@@ -60,6 +60,28 @@ class TermodeTerminalController extends ChangeNotifier {
   /// Whether the real PTY interactive shell is currently active.
   bool get isPtyActive => activeSession.isPtyInteractionActive;
 
+  /// Active session's current working directory, if known.
+  String? get workingDirectory => activeSession.activeWorkingDirectory;
+
+  /// Active session's OSC 0/2 window title, if set by the running program.
+  String? get ptyTitle => activeSession.ptyTitle;
+
+  /// Whether manual raw-keystroke mode is enabled on the active session.
+  bool get isRawMode => activeSession.isRawInputMode;
+
+  /// Whether the active session is currently rendering an alternate-screen TUI buffer.
+  bool get isAlternateScreen => activeSession.ansiBuffer.isAlternateScreen;
+
+  /// All terminal sessions managed by the underlying session service.
+  List<TerminalSession> get sessions => _sessionService.sessions;
+
+  /// Index of the currently active terminal session.
+  int get activeSessionIndex => _sessionService.activeSessionIndex;
+
+  void _notifyFromWidget() {
+    notifyListeners();
+  }
+
   /// Programmatically submits and executes a command string.
   Future<void> execute(String command) async {
     await _sessionService.executeCommand(command);
@@ -101,8 +123,53 @@ class TermodeTerminalController extends ChangeNotifier {
 
   /// Updates the preferred working directory for the active session.
   void setWorkingDirectory(String path) {
-    activeSession.preferredWorkingDirectory = path;
-    activeSession.lastKnownWorkingDirectory = path;
+    _sessionService.updateActiveWorkingDirectory(path);
+    notifyListeners();
+  }
+
+  /// Navigates the active session to [path], sending `cd` to the live PTY if active.
+  Future<void> navigateToDirectory(String path) async {
+    if (activeSession.isRealPtyActive || activeSession.isPtyInteractionActive) {
+      await _sessionService.sendCdToRealPty(path);
+    } else {
+      _sessionService.updateActiveWorkingDirectory(path);
+    }
+    notifyListeners();
+  }
+
+  /// Queries the live PTY process working directory and syncs session state.
+  Future<String?> syncWorkingDirectory() async {
+    final cwd = await _sessionService.syncPtyCwd(activeSession);
+    notifyListeners();
+    return cwd;
+  }
+
+  /// Toggles raw-keystroke input mode on the active session.
+  void toggleRawMode() {
+    _sessionService.toggleActiveRawInputMode();
+    notifyListeners();
+  }
+
+  /// Creates a new terminal session and optionally switches to it.
+  TerminalSession createSession({
+    String? name,
+    String? workingDirectory,
+    bool activate = true,
+  }) {
+    final session = _sessionService.createSession(
+      name: name,
+      workingDirectory: workingDirectory,
+    );
+    if (activate) {
+      _sessionService.setActiveSession(_sessionService.sessions.length - 1);
+    }
+    notifyListeners();
+    return session;
+  }
+
+  /// Closes the terminal session at [index].
+  void closeSession(int index) {
+    _sessionService.removeSession(index);
     notifyListeners();
   }
 
@@ -128,6 +195,8 @@ class TermodeEmbeddableTerminal extends StatefulWidget {
   final bool showTabs;
   final bool showExtraKeyboardRow;
   final void Function(String command, String output)? onCommandExecuted;
+  final ValueChanged<String>? onWorkingDirectoryChanged;
+  final ValueChanged<String>? onTitleChanged;
   final Color? backgroundColor;
   final TerminalThemeData? theme;
   final TermodeTerminalController? controller;
@@ -138,6 +207,8 @@ class TermodeEmbeddableTerminal extends StatefulWidget {
     this.showTabs = false,
     this.showExtraKeyboardRow = true,
     this.onCommandExecuted,
+    this.onWorkingDirectoryChanged,
+    this.onTitleChanged,
     this.backgroundColor,
     this.theme,
     this.controller,
@@ -157,6 +228,8 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   bool _isCtrlActive = false;
   bool _isAltActive = false;
   Offset? _pointerDownPosition;
+  String? _lastReportedCwd;
+  String? _lastReportedTitle;
 
   @override
   void initState() {
@@ -168,6 +241,8 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
       _sessionService.activeSession.lastKnownWorkingDirectory =
           widget.initialWorkingDirectory;
     }
+    _lastReportedCwd = _sessionService.activeSession.activeWorkingDirectory;
+    _lastReportedTitle = _sessionService.activeSession.ptyTitle;
     _sessionService.addListener(_onSessionChanged);
     _textController.addListener(_onTextChanged);
     _setupFocusNodeKeyListener();
@@ -175,10 +250,26 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
 
   void _onSessionChanged() {
     if (_sessionService.sessions.isNotEmpty) {
+      final session = _sessionService.activeSession;
       _ptyInputHelper.syncControllerForMode(
         _textController,
-        isRawActive: _sessionService.activeSession.effectiveRawInput,
+        isRawActive: session.effectiveRawInput,
       );
+      final currentCwd = session.activeWorkingDirectory;
+      if (currentCwd != null &&
+          currentCwd.isNotEmpty &&
+          currentCwd != _lastReportedCwd) {
+        _lastReportedCwd = currentCwd;
+        widget.onWorkingDirectoryChanged?.call(currentCwd);
+      }
+      final currentTitle = session.ptyTitle;
+      if (currentTitle != _lastReportedTitle) {
+        _lastReportedTitle = currentTitle;
+        if (currentTitle != null) {
+          widget.onTitleChanged?.call(currentTitle);
+        }
+      }
+      widget.controller?._notifyFromWidget();
     }
     _scrollToBottom();
   }
@@ -260,15 +351,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
       focusNode: _focusNode,
       sessionService: _sessionService,
       onLineSubmit: (line) {
-        if (active.isPtyInteractionActive) {
-          if (line.isEmpty) {
-            _sessionService.sendRawRealPtyInput('\n');
-          } else {
-            _sessionService.executeCommand(line);
-          }
-        } else {
-          _sessionService.executeCommand(line);
-        }
+        _sessionService.executeCommand(line);
       },
     );
     if (widget.onCommandExecuted != null) {
@@ -344,26 +427,31 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                   focusNode: _focusNode,
                   history: _sessionService.commandHistory,
                   onHistoryUp: () {
-                    if (session.isPtyInteractionActive) return;
-                    final cmd = _sessionService.navigateHistoryUp();
-                    if (cmd != null) {
-                      _textController.text = cmd;
-                      _textController.selection =
-                          TextSelection.collapsed(offset: cmd.length);
-                    }
+                    _ptyInputHelper.navigateHistory(
+                      _textController,
+                      _sessionService,
+                      up: true,
+                    );
                   },
                   onHistoryDown: () {
-                    if (session.isPtyInteractionActive) return;
-                    final cmd = _sessionService.navigateHistoryDown();
-                    if (cmd != null) {
-                      _textController.text = cmd;
-                      _textController.selection =
-                          TextSelection.collapsed(offset: cmd.length);
-                    }
+                    _ptyInputHelper.navigateHistory(
+                      _textController,
+                      _sessionService,
+                      up: false,
+                    );
                   },
-                  onTabComplete: () {},
-                  onPageUp: () {},
-                  onPageDown: () {},
+                  onTabComplete: () {
+                    _ptyInputHelper.applyTabCompletion(
+                      _textController,
+                      _sessionService,
+                    );
+                  },
+                  onPageUp: () {
+                    _ptyInputHelper.scrollByPage(_scrollController, up: true);
+                  },
+                  onPageDown: () {
+                    _ptyInputHelper.scrollByPage(_scrollController, up: false);
+                  },
                   isPtyInteractionActive: session.isPtyInteractionActive,
                   isCtrlActive: _isCtrlActive,
                   onCtrlToggle: () {
@@ -398,41 +486,106 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   Widget _buildTabBar(SettingsService settings) {
     final activeColor = widget.theme?.primaryColor ?? settings.primaryColor;
     final textColor = widget.theme?.textColor ?? settings.textColor;
+    final fontSize = widget.theme?.fontSize != null
+        ? (widget.theme!.fontSize - 1)
+        : 12.0;
 
     return Container(
       height: 36,
       color: widget.theme?.backgroundColor ?? settings.backgroundColor,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        itemCount: _sessionService.sessions.length,
-        itemBuilder: (context, index) {
-          final s = _sessionService.sessions[index];
-          final isActive = index == _sessionService.activeSessionIndex;
-          return InkWell(
-            onTap: () => _sessionService.setActiveSession(index),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: isActive ? activeColor : Colors.transparent,
-                    width: 2,
+      child: Row(
+        children: [
+          Expanded(
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              itemCount: _sessionService.sessions.length,
+              itemBuilder: (context, index) {
+                final s = _sessionService.sessions[index];
+                final isActive = index == _sessionService.activeSessionIndex;
+                final subtitle = s.ptyTitle ?? s.cwdBasename;
+                return InkWell(
+                  onTap: () => _sessionService.setActiveSession(index),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: isActive ? activeColor : Colors.transparent,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 160),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  s.name,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isActive ? textColor : Colors.grey,
+                                    fontSize: fontSize,
+                                    fontFamily: widget.theme?.fontFamily,
+                                  ),
+                                ),
+                              ),
+                              if (subtitle != null) ...[
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    '· $subtitle',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isActive
+                                          ? textColor.withValues(alpha: 0.65)
+                                          : Colors.grey.withValues(alpha: 0.65),
+                                      fontSize: fontSize - 1,
+                                      fontFamily: widget.theme?.fontFamily,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (_sessionService.sessions.length > 1) ...[
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: () => _sessionService.removeSession(index),
+                            child: Icon(
+                              Icons.close,
+                              size: 12,
+                              color: isActive ? textColor : Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              child: Text(
-                s.name,
-                style: TextStyle(
-                  color: isActive ? textColor : Colors.grey,
-                  fontSize: widget.theme?.fontSize != null
-                      ? (widget.theme!.fontSize - 1)
-                      : 12,
-                  fontFamily: widget.theme?.fontFamily,
-                ),
-              ),
+                );
+              },
             ),
-          );
-        },
+          ),
+          IconButton(
+            icon: Icon(Icons.add, size: 16, color: textColor),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            tooltip: 'New Tab',
+            onPressed: () => _sessionService.addSession(),
+          ),
+        ],
       ),
     );
   }

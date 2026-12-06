@@ -1,9 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.77 Pip Package Management & User-Site Installation**.
-Pip package management, wheel unpacking into user-site ($PREFIX/usr/lib/python3.14/site-packages and ~/.local/lib/python3.14/site-packages),
-environment isolation, and installing pure-Python CLI packages.
-The next milestone is **v0.78 OSINT CLI Tool Verification (Sherlock & Maigret)**.
+Current milestone: **v0.89 Stabilization, Embeddable Bridge Parity & Verification**.
+Aligning `TermodeEngine` / `TermodeEmbeddableTerminal` with `v0.86–v0.88` live PTY `cwd`/title sync and TUI input ergonomics, verifying the full suite, and syncing version/roadmap metadata.
+The next milestone candidate is **v0.90 Interactive TUI/Workflow Polish & Calypso IDE Phase 2** (SSH Git transport/TUI selection polish and downstream IDE integration).
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -21,16 +20,19 @@ CalypsoIDE as a plug-and-play terminal/runtime engine.
 - runtime package installer with `hello-bin` and reviewed local-only Git
 - real local Git 2.44.0 on supported arm64-v8a Android devices
 - **authentic upstream Google V8 Node.js v24.18.0 runtime engine** with full Bionic dynamic libraries on ARM64
-- **authentic upstream CPython v3.14.6 runtime engine** with full extracted Standard Library (665 modules, sqlite3, ssl, ctypes, readline, asyncio) and interactive REPL under REAL PTY
-- developer stack presets (node-express, static-web, react-ts) and Calypso IDE bridge facade
+- **authentic upstream CPython v3.14.6 runtime engine** with full extracted Standard Library (665 modules, sqlite3, ssl, ctypes, readline, asyncio), interactive REPL under REAL PTY, and live `pip` PyPI downloads
+- OSINT CLI verification (Sherlock & Maigret) and Android DX shell wrapper automation
+- visual file explorer drawer, quick-code editor, and in-app dev server live preview / floating web inspector
+- authentic remote Git transports (Smart-HTTP push/pull/fetch, credentials, ANSI diff, and `TermodeEngine.git` bridge)
+- live package registries (`npm` and `pip` remote downloads)
+- multi-session REAL PTY, alternate-screen TUI buffer, raw keystroke mode, ALT chords, live PTY `cwd` sync (`OSC 0/2/7`), and embeddable bridge parity (`TermodeEngine` / `TermodeEmbeddableTerminal`)
+- developer stack presets (node-express, static-web, react-ts)
 
 ## What Termode Does Not Have Yet
 
-- npm registry client / live remote package downloads (in progress)
-- remote Git transports and advanced Git helpers
-- Pip package management / live remote wheel downloads (planned v0.77)
+- Git over SSH transport execution (Ed25519 key generation exists; SSH remote transport remains planned)
+- compiled Python C-extension / binary wheel builds on-device (no on-device C/C++ compiler toolchain)
 - a full Linux package ecosystem
-- compilers
 - full Termux-replacement status
 
 These remain **planned, not installed**. The local-only Git subset is supported
@@ -83,10 +85,21 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.73 Full CLI Tooling & Package Ecosystem Integration
 - v0.74 Python Environment Architecture & arm64 Prototype
 - v0.75 Python arm64 Binary Acquisition & Packaging
-- v0.76 Python Standard Library Packaging & REPL Verification (completed)
-- v0.77 Pip Package Management & User-Site Installation (current)
-- v0.78 OSINT CLI Tool Verification (Sherlock & Maigret) (next)
-- Calypso IDE embedding via TermodeEngine & TermodeEmbeddableTerminal
+- v0.76 Python Standard Library Packaging & REPL Verification
+- v0.77 Pip Package Management & User-Site Installation
+- v0.78 OSINT CLI Tool Verification (Sherlock & Maigret)
+- v0.79 User Guide, Android DX Hardening & Dynamic CLI Shell Wrapper Automation
+- v0.80 Calypso IDE Integration Phase 1 (`TermodeEngine` & `TermodeEmbeddableTerminal`)
+- v0.81 Visual File Explorer Drawer & Quick-Code Editor
+- v0.82 In-App Dev Server Live Preview & Floating Web Inspector
+- v0.83 Remote Git Transports & Authenticated Workflows
+- v0.84 Authentic Git Push, ANSI Diff & `TermodeEngine.git` Bridge
+- v0.85 Live Package Registries (`npm` & `pip` Remote Downloads)
+- v0.86 Multi-Session Real PTY, Interactive Node/Git & TUI Buffer
+- v0.87 Raw Keystroke PTY Mode, ALT Chords & TUI Input Polish
+- v0.88 Live PTY `cwd` Sync, OSC `0/2/7` Support, File Explorer Sync & TUI Keys
+- v0.89 Stabilization, Embeddable Bridge Parity & Metadata Sync (current)
+- v0.90 Interactive TUI/Workflow Polish & Calypso IDE Phase 2 (next)
 
 v0.62 resolves compile blockers (missing headers/libraries like OpenSSL, thread cancellation under Bionic, sync_file_range) and successfully compiles a real Git 2.44.0 arm64-v8a binary under Git Bash using a minimal-local build strategy. See [Git Bash Build Fixes Status](GIT_BASH_BUILD_FIXES_STATUS.md) and [Git Bash Build Logs](GIT_BASH_BUILD_LOGS.md).
 

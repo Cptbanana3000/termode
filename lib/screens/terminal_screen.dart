@@ -6,7 +6,6 @@ import '../services/pty_input_helper.dart';
 import '../services/settings_service.dart';
 import '../services/dev_server_service.dart';
 import '../services/port_monitor_service.dart';
-import '../services/command_catalog.dart';
 import '../widgets/terminal_view.dart';
 import '../widgets/extra_keyboard_row.dart';
 import '../widgets/file_explorer_drawer.dart';
@@ -303,77 +302,31 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   void _onHistoryUp() {
-    if (_sessionService.activeSession.isPtyInteractionActive) return;
-    final command = _sessionService.navigateHistoryUp();
-    if (command != null) {
-      _textController.text = command;
-      _textController.selection = TextSelection.collapsed(
-        offset: command.length,
-      );
-    }
+    _ptyInputHelper.navigateHistory(
+      _textController,
+      _sessionService,
+      up: true,
+    );
   }
 
   void _onHistoryDown() {
-    if (_sessionService.activeSession.isPtyInteractionActive) return;
-    final command = _sessionService.navigateHistoryDown();
-    if (command != null) {
-      _textController.text = command;
-      _textController.selection = TextSelection.collapsed(
-        offset: command.length,
-      );
-    }
+    _ptyInputHelper.navigateHistory(
+      _textController,
+      _sessionService,
+      up: false,
+    );
   }
 
   void _onTabComplete() {
-    if (_sessionService.activeSession.isPtyInteractionActive) return;
-    final text = _textController.text.trim();
-    if (text.isEmpty) return;
-
-    final parts = text.split(RegExp(r'\s+'));
-    final lastWord = parts.last.toLowerCase();
-
-    final matches = kTermodeCommands
-        .where((cmd) => cmd.startsWith(lastWord))
-        .toList();
-
-    if (matches.length == 1) {
-      parts[parts.length - 1] = matches[0];
-      final newText = parts.join(' ');
-      _textController.text = '$newText ';
-      _textController.selection = TextSelection.collapsed(
-        offset: _textController.text.length,
-      );
-    }
+    _ptyInputHelper.applyTabCompletion(_textController, _sessionService);
   }
 
   void _pageUp() {
-    if (_scrollController.hasClients) {
-      final viewportHeight = _scrollController.position.viewportDimension;
-      final newOffset = (_scrollController.offset - viewportHeight).clamp(
-        0.0,
-        _scrollController.position.maxScrollExtent,
-      );
-      _scrollController.animateTo(
-        newOffset,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
-    }
+    _ptyInputHelper.scrollByPage(_scrollController, up: true);
   }
 
   void _pageDown() {
-    if (_scrollController.hasClients) {
-      final viewportHeight = _scrollController.position.viewportDimension;
-      final newOffset = (_scrollController.offset + viewportHeight).clamp(
-        0.0,
-        _scrollController.position.maxScrollExtent,
-      );
-      _scrollController.animateTo(
-        newOffset,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
-    }
+    _ptyInputHelper.scrollByPage(_scrollController, up: false);
   }
 
   Widget _buildTabBar(BuildContext context, SettingsService settings) {

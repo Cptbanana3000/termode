@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'command_catalog.dart';
 import 'terminal_session_service.dart';
 
 /// Shared keyboard, modifier (`CTRL` / `ALT`), and raw-character streaming
@@ -347,5 +348,66 @@ class PtyInputHelper {
       _isSyncing = false;
     }
     focusNode.requestFocus();
+  }
+
+  /// Navigates command history in line-buffered mode and updates [controller].
+  void navigateHistory(
+    TextEditingController controller,
+    TerminalSessionService sessionService, {
+    required bool up,
+  }) {
+    if (sessionService.activeSession.isPtyInteractionActive) return;
+    final command = up
+        ? sessionService.navigateHistoryUp()
+        : sessionService.navigateHistoryDown();
+    if (command != null) {
+      controller.text = command;
+      controller.selection = TextSelection.collapsed(offset: command.length);
+    }
+  }
+
+  /// Completes the last token in [controller] when it uniquely matches a
+  /// known Termode command in line-buffered mode.
+  void applyTabCompletion(
+    TextEditingController controller,
+    TerminalSessionService sessionService,
+  ) {
+    if (sessionService.activeSession.isPtyInteractionActive) return;
+    final text = controller.text.trim();
+    if (text.isEmpty) return;
+
+    final parts = text.split(RegExp(r'\s+'));
+    final lastWord = parts.last.toLowerCase();
+    final matches = kTermodeCommands
+        .where((cmd) => cmd.startsWith(lastWord))
+        .toList();
+
+    if (matches.length == 1) {
+      parts[parts.length - 1] = matches[0];
+      final newText = parts.join(' ');
+      controller.text = '$newText ';
+      controller.selection = TextSelection.collapsed(
+        offset: controller.text.length,
+      );
+    }
+  }
+
+  /// Scrolls [scrollController] by one viewport height up or down.
+  void scrollByPage(
+    ScrollController scrollController, {
+    required bool up,
+  }) {
+    if (!scrollController.hasClients) return;
+    final viewportHeight = scrollController.position.viewportDimension;
+    final delta = up ? -viewportHeight : viewportHeight;
+    final newOffset = (scrollController.offset + delta).clamp(
+      0.0,
+      scrollController.position.maxScrollExtent,
+    );
+    scrollController.animateTo(
+      newOffset,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
   }
 }

@@ -106,6 +106,12 @@ class _CalypsoBottomPanelState extends State<CalypsoBottomPanel> {
       onCommandExecuted: (command, output) {
         debugPrint('Calypso terminal executed: $command');
       },
+      onWorkingDirectoryChanged: (cwd) {
+        debugPrint('Calypso terminal cwd changed: $cwd');
+      },
+      onTitleChanged: (title) {
+        debugPrint('Calypso terminal title changed: $title');
+      },
     );
   }
 }
@@ -127,6 +133,13 @@ _terminalController.sendCtrlD(); // EOF / exit shell
 
 // Change working directory when user switches projects in the IDE
 _terminalController.setWorkingDirectory('/data/user/0/.../projects/my-app');
+// Or send `cd` into an active PTY session:
+await _terminalController.navigateToDirectory('/data/user/0/.../projects/my-app');
+
+// Query or sync live PTY state (cwd, OSC 0/2 title, raw TUI mode)
+final liveCwd = await _terminalController.syncWorkingDirectory();
+final windowTitle = _terminalController.ptyTitle;
+_terminalController.toggleRawMode();
 
 // Clear terminal output
 _terminalController.clear();
@@ -207,7 +220,7 @@ To populate Calypso IDE's system doctor or status bar:
 ```dart
 final diag = await TermodeEngine.instance.diagnostics(workingDirectory: projectPath);
 
-print('Engine Version: ${diag['engineMilestone']}'); // v0.80
+print('Engine Version: ${diag['engineMilestone']}'); // v0.89
 print('Node.js: ${diag['runtimes']['node']}');
 print('Python: ${diag['runtimes']['python']}');
 print('Git: ${diag['runtimes']['git']}');

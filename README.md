@@ -3,23 +3,15 @@
 Termode is a standalone Android terminal project with a REAL PTY shell,
 script packages, workspace folders, and beta QA tooling.
 
-Current status: **v0.70 Authentic Google V8 Node.js Runtime Engine & Full Packaging** (terminal foundation beta).
+Current status: **v0.89 Stabilization, Embeddable Bridge Parity & Verification** (standalone Android terminal & embeddable engine beta).
 
 Termode is not a full Linux distribution and is not a Termux replacement yet,
 and it is not a stable v1.0. It is building a complete standalone Android
 terminal/dev environment — easier and more guided than Termux — and only later
 integrating into CalypsoIDE.
 
-Termode has a strong terminal foundation today (REAL PTY, packages, workspaces,
-sessions, QA/beta/onboarding tooling), verified **local-only Git 2.44.0 on arm64-v8a Android**,
-the **authentic Google V8 Node.js v24.18.0 runtime execution engine** (`libtermode_node_exec.so`, `runtime-pkg install node`, `node --version`, `node -e`),
-the **npm package management engine** (`npm init`, `npm ls`, `npm run`, `npm doctor`, `npm-status`, `npm-info`, `npx`),
-built-in **Dev Stack Presets** (`stack-list`, `stack-init`, `stack-info`, `stack-doctor` with `node-express`, `static-web`, and `react-ts` templates),
-and the headless **Calypso IDE Integration Bridge** (`TermodeEngine` facade and `TermodeEmbeddableTerminal` widget).
-The immutable APK payload executes from Android's `nativeLibraryDir`, while
-`TERMODE_PREFIX` remains the stable logical layout.
-Python, compilers, the full Linux package ecosystem, and remote Git
-features remain deferred. Termode never fakes Git or Node. See
+Termode has a strong terminal foundation today (multi-session REAL PTY, raw/TUI mode, OSC `0/2/7` live `cwd`/title sync, workspaces, sessions, QA/beta/onboarding tooling), verified **Git 2.44.0 on arm64-v8a Android** with Smart-HTTP remote transports, the **authentic Google V8 Node.js v24.18.0 runtime execution engine** (`libtermode_node_exec.so`, `runtime-pkg install node`, `node --version`, `node -e`), the **authentic CPython v3.14.6 runtime engine** with stdlib + `pip` PyPI downloads, **live `npm` & `pip` registry downloads**, a visual **file explorer & quick-code editor**, **in-app dev server live preview**, built-in **Dev Stack Presets** (`node-express`, `static-web`, `react-ts`), and the headless **Calypso IDE Integration Bridge** (`TermodeEngine` facade and `TermodeEmbeddableTerminal` widget).
+The immutable APK payload executes from Android's `nativeLibraryDir`, while `TERMODE_PREFIX` remains the stable logical layout. On-device compilers, compiled C-extension wheels, and full Linux distro parity remain deferred. Termode never fakes Git, Python, or Node. See
 [Git Local Workflow Status](docs/GIT_LOCAL_WORKFLOW_STATUS.md),
 [Git On-Device Execution Fixes Status](docs/GIT_ON_DEVICE_EXECUTION_FIXES_STATUS.md),
 [Android Native Execution Policy](docs/ANDROID_NATIVE_EXECUTION_POLICY.md),
@@ -244,11 +236,17 @@ after the UI polish pass.
 - v0.59 Git Build Fixes
 - v0.60 Git Build Host Strategy
 - v0.61 Git arm64 Build Under Git Bash
-- v0.63 Git Artifact Packaging / Install QA (current)
+- v0.63 Git Artifact Packaging / Install QA
 - v0.62 Git Bash Build Fixes
 - v0.63 Git Artifact Packaging / Install QA
 - v0.64+ Node.js / npm / Python / Dev Stack Presets
 - v0.63 Full Terminal QA · v0.64 Complete Termode Beta
+- v0.65 – v0.73 Local Git UX, Node.js V8 v24.18.0, Dev Server Supervision, npm
+- v0.74 – v0.79 CPython v3.14.6, Pip, OSINT CLI Verification, Android DX Hardening
+- v0.80 – v0.85 Calypso IDE Bridge Phase 1, File Explorer, Live Preview, Remote Git Smart-HTTP, Live Registries
+- v0.86 – v0.88 Multi-Session Real PTY, Raw Keystroke/TUI Buffer, OSC `0/2/7` Live CWD Sync
+- v0.89 Stabilization, Embeddable Bridge Parity & Metadata Sync (current)
+- v0.90+ Interactive TUI/Workflow Polish & Calypso IDE Phase 2
 - CalypsoIDE integration later
 
 Node/npm/Python/Git research stays deferred until after the standalone beta

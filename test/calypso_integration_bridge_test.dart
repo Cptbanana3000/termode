@@ -31,6 +31,9 @@ void main() {
                 methodCall.method == 'realPtySendCtrlD') {
               return true;
             }
+            if (methodCall.method == 'realPtyGetCwd') {
+              return projectDir.path;
+            }
             if (methodCall.method == 'getPaths') {
               return {
                 'home': '${tempDir.path}/home',
@@ -86,7 +89,17 @@ void main() {
 
       final diag = await engine.diagnostics(workingDirectory: projectDir.path);
       expect(diag['milestone'], equals('v0.68'));
-      expect(diag['engineMilestone'], anyOf(equals('v0.80'), equals('v0.81'), equals('v0.82'), equals('v0.83'), equals('v0.86')));
+      expect(
+        diag['engineMilestone'],
+        anyOf(
+          equals('v0.80'),
+          equals('v0.81'),
+          equals('v0.82'),
+          equals('v0.83'),
+          equals('v0.86'),
+          equals('v0.89'),
+        ),
+      );
       expect(diag['engine'], contains('Termode'));
       expect(diag['initialized'], isTrue);
 
@@ -256,6 +269,93 @@ void main() {
       expect(controller.lines.any((l) => l.text.contains('Termode User Guide')), isTrue);
       expect(lastExecutedCommand, isNotNull);
       expect(lastExecutedOutput, isNotNull);
+    });
+  });
+
+  group('Milestone v0.89: Embeddable Bridge Parity (CWD, OSC Title, Raw Mode & Tabs)', () {
+    test('TermodeTerminalController exposes sessions, raw mode, cwd, and title state', () async {
+      TerminalSessionService().clearMemoryStateForTesting();
+      final controller = TermodeTerminalController();
+      controller.setWorkingDirectory(projectDir.path);
+      expect(controller.workingDirectory, equals(projectDir.path));
+      expect(controller.isRawMode, isFalse);
+      expect(controller.isAlternateScreen, isFalse);
+      expect(controller.sessions.length, equals(1));
+      expect(controller.activeSessionIndex, equals(0));
+
+      controller.toggleRawMode();
+      expect(controller.isRawMode, isTrue);
+      controller.toggleRawMode();
+      expect(controller.isRawMode, isFalse);
+
+      final secondDir = Directory('${tempDir.path}/home/projects/second-project')
+        ..createSync(recursive: true);
+      final created = controller.createSession(
+        name: 'Bridge Tab 2',
+        workingDirectory: secondDir.path,
+      );
+      expect(controller.sessions.length, equals(2));
+      expect(controller.activeSessionIndex, equals(1));
+      expect(created.activeWorkingDirectory, equals(secondDir.path));
+      expect(TermodeEngine.instance.activeWorkingDirectory, equals(secondDir.path));
+
+      controller.closeSession(1);
+      expect(controller.sessions.length, equals(1));
+      expect(controller.activeSessionIndex, equals(0));
+
+      TerminalSessionService().setRealPtyActive(controller.activeSession.id, true);
+      final synced = await controller.syncWorkingDirectory();
+      expect(synced, equals(projectDir.path));
+      expect(TermodeEngine.instance.activeWorkingDirectory, equals(projectDir.path));
+    });
+
+    testWidgets('TermodeEmbeddableTerminal fires cwd/title callbacks and supports tab completion', (tester) async {
+      TerminalSessionService().clearMemoryStateForTesting();
+      final controller = TermodeTerminalController();
+      final cwdEvents = <String>[];
+      final titleEvents = <String>[];
+
+      final secondDir = Directory('${tempDir.path}/home/projects/app-two')
+        ..createSync(recursive: true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 450,
+              width: 800,
+              child: TermodeEmbeddableTerminal(
+                controller: controller,
+                initialWorkingDirectory: projectDir.path,
+                showTabs: true,
+                showExtraKeyboardRow: true,
+                onWorkingDirectoryChanged: cwdEvents.add,
+                onTitleChanged: titleEvents.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tab bar renders cwd basename subtitle
+      expect(find.textContaining('test-project'), findsOneWidget);
+
+      // Simulate OSC 0 window title update and cwd change
+      controller.activeSession.ansiParser.writeChunk('\u001B]0;python repl\u0007');
+      controller.setWorkingDirectory(secondDir.path);
+      await tester.pumpAndSettle();
+
+      expect(titleEvents, contains('python repl'));
+      expect(cwdEvents, contains(secondDir.path));
+      expect(find.textContaining('python repl'), findsOneWidget);
+
+      // Verify TAB completion works in embedded ExtraKeyboardRow
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      textField.controller!.text = 'welc';
+      await tester.tap(find.text('TAB'));
+      await tester.pump();
+      expect(textField.controller!.text, equals('welcome '));
     });
   });
 }

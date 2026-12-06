@@ -176,6 +176,20 @@ class TerminalSessionService extends ChangeNotifier {
     };
   }
 
+  /// Updates the active session's working directory and notifies listeners.
+  bool updateActiveWorkingDirectory(
+    String directory, {
+    bool syncExplorer = true,
+  }) {
+    if (_sessions.isEmpty) return false;
+    return _applyWorkingDirectory(
+      activeSession,
+      directory,
+      syncExplorer: syncExplorer,
+      notify: true,
+    );
+  }
+
   bool _applyWorkingDirectory(
     TerminalSession session,
     String directory, {

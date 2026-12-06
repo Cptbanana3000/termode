@@ -311,6 +311,17 @@ class TermodeEngine {
     return session;
   }
 
+  /// Active terminal session's current working directory, if known.
+  String? get activeWorkingDirectory => activeSession.activeWorkingDirectory;
+
+  /// Active terminal session's OSC 0/2 window title, if set by the running program.
+  String? get activePtyTitle => activeSession.ptyTitle;
+
+  /// Queries the live PTY process working directory and syncs session state.
+  Future<String?> syncWorkingDirectory({TerminalSession? session}) {
+    return sessions.syncPtyCwd(session ?? activeSession);
+  }
+
   /// Aggregates environment diagnostics across all subsystems.
   Future<Map<String, dynamic>> diagnostics({String? workingDirectory}) async {
     final cwd = workingDirectory ?? activeSession.preferredWorkingDirectory ?? 'app-home';
@@ -326,7 +337,7 @@ class TermodeEngine {
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.86',
+      'engineMilestone': 'v0.89',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
