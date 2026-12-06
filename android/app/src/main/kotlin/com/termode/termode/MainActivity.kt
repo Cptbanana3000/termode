@@ -356,6 +356,11 @@ class MainActivity: FlutterActivity() {
                     val gitExecutable = java.io.File(nativeLibraryDir, "libtermode_git_exec.so")
                     val nodeExecutable = java.io.File(nativeLibraryDir, "libtermode_node_exec.so")
                     val pythonExecutable = java.io.File(nativeLibraryDir, "libtermode_python_exec.so")
+                    val bashExecutable = java.io.File(nativeLibraryDir, "libtermode_bash_exec.so")
+                    val curlExecutable = java.io.File(nativeLibraryDir, "libtermode_curl_exec.so")
+                    val jqExecutable = java.io.File(nativeLibraryDir, "libtermode_jq_exec.so")
+                    val rgExecutable = java.io.File(nativeLibraryDir, "libtermode_rg_exec.so")
+                    val sqlite3Executable = java.io.File(nativeLibraryDir, "libtermode_sqlite3_exec.so")
                     result.success(
                         mapOf(
                             "nativeLibraryDir" to nativeLibraryDir,
@@ -367,7 +372,22 @@ class MainActivity: FlutterActivity() {
                             "nodeExecutableCanExecute" to nodeExecutable.canExecute(),
                             "pythonExecutable" to pythonExecutable.absolutePath,
                             "pythonExecutableExists" to pythonExecutable.isFile,
-                            "pythonExecutableCanExecute" to pythonExecutable.canExecute()
+                            "pythonExecutableCanExecute" to pythonExecutable.canExecute(),
+                            "bashExecutable" to bashExecutable.absolutePath,
+                            "bashExecutableExists" to bashExecutable.isFile,
+                            "bashExecutableCanExecute" to bashExecutable.canExecute(),
+                            "curlExecutable" to curlExecutable.absolutePath,
+                            "curlExecutableExists" to curlExecutable.isFile,
+                            "curlExecutableCanExecute" to curlExecutable.canExecute(),
+                            "jqExecutable" to jqExecutable.absolutePath,
+                            "jqExecutableExists" to jqExecutable.isFile,
+                            "jqExecutableCanExecute" to jqExecutable.canExecute(),
+                            "rgExecutable" to rgExecutable.absolutePath,
+                            "rgExecutableExists" to rgExecutable.isFile,
+                            "rgExecutableCanExecute" to rgExecutable.canExecute(),
+                            "sqlite3Executable" to sqlite3Executable.absolutePath,
+                            "sqlite3ExecutableExists" to sqlite3Executable.isFile,
+                            "sqlite3ExecutableCanExecute" to sqlite3Executable.canExecute()
                         )
                     )
                 }
@@ -2015,6 +2035,57 @@ class MainActivity: FlutterActivity() {
                         val cols = call.argument<Int>("cols") ?: 80
                         val rows = call.argument<Int>("rows") ?: 24
 
+                        val bashExec = java.io.File(applicationInfo.nativeLibraryDir, "libtermode_bash_exec.so")
+                        val coreLibsReady = java.io.File(usrDir, "lib/libreadline.so.8").isFile &&
+                            java.io.File(usrDir, "lib/libiconv.so").isFile
+                        val useBash = bashExec.isFile && bashExec.canExecute() && coreLibsReady
+                        val etcDir = java.io.File(usrDir, "etc")
+                        if (!etcDir.exists()) etcDir.mkdirs()
+                        val bashRcFile = java.io.File(etcDir, "termode-bashrc")
+                        if (useBash && !bashRcFile.exists()) {
+                            bashRcFile.writeText(
+                                """
+                                # Termode interactive bash initialization
+                                if [ -f "${'$'}TERMODE_USR/termode-shell-helpers.sh" ]; then
+                                  . "${'$'}TERMODE_USR/termode-shell-helpers.sh" >/dev/null 2>&1
+                                fi
+                                __TERMODE_REAL_HOME=""
+                                if [ -n "${'$'}HOME" ] && [ -d "${'$'}HOME" ]; then
+                                  __TERMODE_REAL_HOME="${'$'}(cd "${'$'}HOME" 2>/dev/null && pwd -P)"
+                                fi
+                                __termode_prompt_dir() {
+                                  local p="${'$'}PWD"
+                                  if [ -n "${'$'}HOME" ] && { [ "${'$'}p" = "${'$'}HOME" ] || [ "${'$'}{p#"${'$'}HOME/"}" != "${'$'}p" ]; }; then
+                                    printf '~%s' "${'$'}{p#"${'$'}HOME"}"
+                                  elif [ -n "${'$'}__TERMODE_REAL_HOME" ] && { [ "${'$'}p" = "${'$'}__TERMODE_REAL_HOME" ] || [ "${'$'}{p#"${'$'}__TERMODE_REAL_HOME/"}" != "${'$'}p" ]; }; then
+                                    printf '~%s' "${'$'}{p#"${'$'}__TERMODE_REAL_HOME"}"
+                                  else
+                                    printf '%s' "${'$'}p"
+                                  fi
+                                }
+                                __termode_osc7() {
+                                  printf '\033]7;file://localhost%s\007' "${'$'}PWD"
+                                }
+                                case ";${'$'}{PROMPT_COMMAND:-};" in
+                                  *";__termode_osc7;"*) ;;
+                                  *) PROMPT_COMMAND="__termode_osc7${'$'}{PROMPT_COMMAND:+;${'$'}PROMPT_COMMAND}" ;;
+                                esac
+                                PS1='termode:${'$'}(__termode_prompt_dir) \$ '
+                                if [ -f "${'$'}HOME/.bashrc" ]; then
+                                  . "${'$'}HOME/.bashrc"
+                                fi
+                                """.trimIndent() + "\n"
+                            )
+                        }
+                        val bashLink = java.io.File(binDir, "bash")
+                        val effectiveShell = if (useBash) {
+                            if (bashLink.exists()) bashLink.absolutePath else bashExec.absolutePath
+                        } else {
+                            "/system/bin/sh"
+                        }
+                        val launchShellPath = if (useBash) bashExec.absolutePath else "/system/bin/sh"
+                        val launchRcPath = if (useBash) bashRcFile.absolutePath else ""
+
                         val ptyInfo = nativeStartPty(
                             homeDir.absolutePath,
                             workingDir.absolutePath,
@@ -2022,12 +2093,23 @@ class MainActivity: FlutterActivity() {
                             binDir.absolutePath,
                             tmpDir.absolutePath,
                             pathEnv,
+                            launchShellPath,
+                            launchRcPath,
                             arrayOf(
                                 "PS1",
                                 "ENV",
+                                "SHELL",
+                                "TERMODE_SHELL",
                                 "COLORTERM",
                                 "LANG",
                                 "LC_ALL",
+                                "TERMINFO",
+                                "INPUTRC",
+                                "CURL_CA_BUNDLE",
+                                "SSL_CERT_FILE",
+                                "HISTFILE",
+                                "HISTSIZE",
+                                "HISTCONTROL",
                                 "TERMODE_PROJECTS",
                                 "TERMODE_PREFIX",
                                 "TERMODE_WORKSPACES",
@@ -2052,9 +2134,18 @@ class MainActivity: FlutterActivity() {
                             arrayOf(
                                 "termode:\$ ",
                                 java.io.File(usrDir, "termode-shell-helpers.sh").absolutePath,
+                                effectiveShell,
+                                if (useBash) "bash" else "sh",
                                 "truecolor",
                                 "C.UTF-8",
                                 "C.UTF-8",
+                                java.io.File(usrDir, "share/terminfo").absolutePath,
+                                java.io.File(etcDir, "inputrc").absolutePath,
+                                java.io.File(etcDir, "tls/cert.pem").absolutePath,
+                                java.io.File(etcDir, "tls/cert.pem").absolutePath,
+                                java.io.File(homeDir, ".bash_history").absolutePath,
+                                "2000",
+                                "ignoredups:erasedups",
                                 java.io.File(homeDir, "projects").absolutePath,
                                 usrDir.absolutePath,
                                 projectsDir.absolutePath,
@@ -2420,6 +2511,8 @@ class MainActivity: FlutterActivity() {
         binDir: String,
         tmpDir: String,
         pathEnv: String,
+        shellPath: String,
+        rcFile: String,
         envKeys: Array<String>,
         envValues: Array<String>,
         cols: Int,

@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.90 Terminal UX & TUI Polish**.
-Dynamic PTY `rows × cols` resize sync across tabs and rotations, in-terminal scrollback search with inline match highlighting, drag-to-copy selection, and jump-to-bottom navigation.
-The next milestone is **v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`)** as part of the standalone Termux-replacement roadmap before Calypso IDE integration.
+Current milestone: **v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`)**.
+Packaged authentic Termux `arm64-v8a` ELF binaries (`bash 5.3.20`, `curl 8.23.0`, `jq 1.8.2`, `ripgrep 16.0.0`, `sqlite3 3.54.1`) in `jniLibs/arm64-v8a/`, self-contained shared libs/terminfo/CA certs in `core-cli.tar.gz`, and wired GNU Bash with OSC 7 prompt sync as the default PTY shell.
+The next milestone is **v0.92 OpenSSH & Git over SSH (`git@` Remotes)**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -99,9 +99,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.87 Raw Keystroke PTY Mode, ALT Chords & TUI Input Polish
 - v0.88 Live PTY `cwd` Sync, OSC `0/2/7` Support, File Explorer Sync & TUI Keys
 - v0.89 Stabilization, Embeddable Bridge Parity & Metadata Sync
-- v0.90 Terminal UX & TUI Polish (current)
-- v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`: `bash`, `curl`, `jq`, `ripgrep`, `sqlite3`)
-- v0.92 OpenSSH & Git over SSH (`git@` Remotes)
+- v0.90 Terminal UX & TUI Polish
+- v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`: `bash`, `curl`, `jq`, `ripgrep`, `sqlite3`) (current)
+- v0.92 OpenSSH & Git over SSH (`git@` Remotes) (next)
 - v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)
 - v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)
 - v0.95 Background Execution & Android Foreground Service

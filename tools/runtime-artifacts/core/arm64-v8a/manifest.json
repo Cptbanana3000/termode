@@ -1,0 +1,53 @@
+{
+  "name": "core-cli",
+  "version": "v0.91",
+  "termode_milestone": "v0.91",
+  "created_by": "Termode upstream Android Bionic core CLI bundle",
+  "candidate": false,
+  "template_only": false,
+  "kind": "native-tool-bundle",
+  "abi": "arm64-v8a",
+  "source": "upstream-termux-bionic",
+  "executable_strategy": "native-library-dir",
+  "archive_name": "core-cli.tar.gz",
+  "archive_sha256": "22c8b4387e8c2cc0026e02d08c87e13d907d8f7ad2a55f779bd933a194d116cc",
+  "archive_bytes": 5580197,
+  "binaries": [
+    {
+      "command": "bash",
+      "version": "5.3.20",
+      "executable_package_name": "libtermode_bash_exec.so",
+      "sha256": "0365ac23661e9b31a229d553eddbf7a9b68e6d1f0eef23aa7061b478acbce7df",
+      "bytes": 880416
+    },
+    {
+      "command": "curl",
+      "version": "8.23.0",
+      "executable_package_name": "libtermode_curl_exec.so",
+      "sha256": "ab4dd59e71d373b000cb9b435d1ac29053ea669be9a55edbfb963ca4b2dd0141",
+      "bytes": 312088
+    },
+    {
+      "command": "jq",
+      "version": "1.8.2",
+      "executable_package_name": "libtermode_jq_exec.so",
+      "sha256": "ec98213e5f3e8721a0370046f83cd67355b5ee804ec156aaea70f2095f9c1bef",
+      "bytes": 23648
+    },
+    {
+      "command": "rg",
+      "version": "16.0.0",
+      "executable_package_name": "libtermode_rg_exec.so",
+      "sha256": "d558c8cda5bfe962bae234024e4f2be48f26b357b56dcdc813421251da24a0d5",
+      "bytes": 5007208
+    },
+    {
+      "command": "sqlite3",
+      "version": "3.54.1-2",
+      "executable_package_name": "libtermode_sqlite3_exec.so",
+      "sha256": "b0ab16d8b8d9acc7fb468dcc8651ff05c8de27dbd21d3a248c9be7215e5daba4",
+      "bytes": 1584288
+    }
+  ],
+  "execution_policy_note": "Executable ELFs live in applicationInfo.nativeLibraryDir as libtermode_*_exec.so and are symlinked from usr/bin; shared libraries and terminfo extract into usr/."
+}

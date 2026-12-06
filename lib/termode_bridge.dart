@@ -108,6 +108,9 @@ class TermodeEngine {
       runtime.overrideBaseDir = baseDir;
     }
     await runtime.init();
+    if (Platform.isAndroid) {
+      await RuntimeBinaryPackageService().ensureCoreCliInstalled();
+    }
     SettingsService().loadFromJson(null);
     _initialized = true;
   }
@@ -330,6 +333,7 @@ class TermodeEngine {
     final gitInstalled = await packages.gitInstalled();
     final pythonInstalled = await python.isPythonAvailable();
     final pipInstalled = await pip.isPipAvailable();
+    final coreCliInstalled = await packages.coreCliInstalled();
     final osintDoc = await osint.doctor();
     final stackDoc = await stacks.doctor(workingDirectory: cwd);
     final npmDoc = await npm.doctor(workingDirectory: cwd);
@@ -337,11 +341,13 @@ class TermodeEngine {
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.90',
+      'engineMilestone': 'v0.91',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
       'runtimes': {
+        'shell': coreCliInstalled ? 'bash 5.3.20 (arm64-v8a)' : '/system/bin/sh',
+        'coreCli': coreCliInstalled ? 'INSTALLED (bash, curl, jq, rg, sqlite3)' : 'AVAILABLE (not installed)',
         'git': gitInstalled ? 'INSTALLED (arm64-v8a + Smart-HTTP)' : 'AVAILABLE (not installed)',
         'node': nodeInstalled ? 'INSTALLED' : 'PROTOTYPE (v0.66)',
         'npm': npmInstalled ? 'INSTALLED' : 'PROTOTYPE (v0.67)',

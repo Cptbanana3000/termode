@@ -383,7 +383,8 @@ JNIEXPORT jintArray JNICALL
 Java_com_termode_termode_MainActivity_nativeStartPty(
     JNIEnv *env, jobject thiz,
     jstring home_dir, jstring working_dir, jstring usr_dir, jstring bin_dir, jstring tmp_dir,
-    jstring path_env, jobjectArray env_keys, jobjectArray env_values,
+    jstring path_env, jstring shell_path, jstring rc_file,
+    jobjectArray env_keys, jobjectArray env_values,
     jint cols, jint rows) {
 
     // 1. Allocate Master PTY
@@ -435,6 +436,8 @@ Java_com_termode_termode_MainActivity_nativeStartPty(
     const char *c_bin = env->GetStringUTFChars(bin_dir, nullptr);
     const char *c_tmp = env->GetStringUTFChars(tmp_dir, nullptr);
     const char *c_path = env->GetStringUTFChars(path_env, nullptr);
+    const char *c_shell = shell_path ? env->GetStringUTFChars(shell_path, nullptr) : nullptr;
+    const char *c_rc = rc_file ? env->GetStringUTFChars(rc_file, nullptr) : nullptr;
 
     // Prepare environment array for child
     jsize env_size = env->GetArrayLength(env_keys);
@@ -473,6 +476,8 @@ Java_com_termode_termode_MainActivity_nativeStartPty(
         env->ReleaseStringUTFChars(bin_dir, c_bin);
         env->ReleaseStringUTFChars(tmp_dir, c_tmp);
         env->ReleaseStringUTFChars(path_env, c_path);
+        if (c_shell) env->ReleaseStringUTFChars(shell_path, c_shell);
+        if (c_rc) env->ReleaseStringUTFChars(rc_file, c_rc);
         close(master_fd);
 
         jintArray err = env->NewIntArray(2);
@@ -510,9 +515,21 @@ Java_com_termode_termode_MainActivity_nativeStartPty(
         // Start in requested directory while keeping HOME unchanged.
         chdir(c_working);
 
-        // Execute sh
-        char *argv[] = {(char *)"/system/bin/sh", nullptr};
-        execve(argv[0], argv, envp);
+        // Execute preferred shell (bash when bundled & ready, else /system/bin/sh)
+        if (c_shell != nullptr && strlen(c_shell) > 0 && access(c_shell, X_OK) == 0) {
+            if (c_rc != nullptr && strlen(c_rc) > 0 && access(c_rc, R_OK) == 0 &&
+                strstr(c_shell, "bash") != nullptr) {
+                char *argv[] = {(char *)"bash", (char *)"--rcfile", (char *)c_rc, (char *)"-i", nullptr};
+                execve(c_shell, argv, envp);
+            } else {
+                char *argv[] = {(char *)c_shell, nullptr};
+                execve(c_shell, argv, envp);
+            }
+        }
+
+        // Fallback to /system/bin/sh
+        char *fallback_argv[] = {(char *)"/system/bin/sh", nullptr};
+        execve(fallback_argv[0], fallback_argv, envp);
         
         // If execve fails
         exit(127);
@@ -525,6 +542,8 @@ Java_com_termode_termode_MainActivity_nativeStartPty(
     env->ReleaseStringUTFChars(bin_dir, c_bin);
     env->ReleaseStringUTFChars(tmp_dir, c_tmp);
     env->ReleaseStringUTFChars(path_env, c_path);
+    if (c_shell) env->ReleaseStringUTFChars(shell_path, c_shell);
+    if (c_rc) env->ReleaseStringUTFChars(rc_file, c_rc);
     for (int i = 0; i < custom_env_count; ++i) {
         free(envp[i]);
     }

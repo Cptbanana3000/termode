@@ -91,7 +91,7 @@ void main() {
       expect(diag['milestone'], equals('v0.68'));
       expect(
         diag['engineMilestone'],
-        anyOf(
+        anyOf([
           equals('v0.80'),
           equals('v0.81'),
           equals('v0.82'),
@@ -99,7 +99,8 @@ void main() {
           equals('v0.86'),
           equals('v0.89'),
           equals('v0.90'),
-        ),
+          equals('v0.91'),
+        ]),
       );
       expect(diag['engine'], contains('Termode'));
       expect(diag['initialized'], isTrue);

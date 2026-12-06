@@ -39,6 +39,15 @@ class RuntimeBinaryPackageService {
   static const String pipName = 'pip';
   static const String pip3Name = 'pip3';
   static const String pipLogicalInstallPath = 'usr/bin/pip';
+  static const String coreCliName = 'core-cli';
+  static const String bashName = 'bash';
+  static const Map<String, String> coreCliExecutables = {
+    'bash': 'libtermode_bash_exec.so',
+    'curl': 'libtermode_curl_exec.so',
+    'jq': 'libtermode_jq_exec.so',
+    'rg': 'libtermode_rg_exec.so',
+    'sqlite3': 'libtermode_sqlite3_exec.so',
+  };
   static const String helloBinOutput =
       'Hello from Termode binary package prototype.';
   static const String _helloBinContent =
@@ -566,6 +575,8 @@ class RuntimeBinaryPackageService {
         'python': '$nativeLibraryDir/libtermode_python_exec.so',
         'node': '$nativeLibraryDir/libtermode_node_exec.so',
         'git': '$nativeLibraryDir/libtermode_git_exec.so',
+        for (final entry in coreCliExecutables.entries)
+          entry.key: '$nativeLibraryDir/${entry.value}',
       };
 
       for (final entry in linksToReconcile.entries) {
@@ -699,6 +710,41 @@ class RuntimeBinaryPackageService {
   Future<bool> pipExecutionVerified() async =>
       (await installedPipMetadata())?['execution_verified'] == true;
 
+  /// Returns true when core CLI shared libraries, terminfo, CA certs, and
+  /// `termode-bashrc` are extracted in `$TERMODE_USR`.
+  Future<bool> coreCliInstalled() async {
+    final paths = await _paths();
+    final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+    return File('$usrPath/lib/libreadline.so.8').existsSync() &&
+        File('$usrPath/lib/libiconv.so').existsSync() &&
+        File('$usrPath/lib/libcurl.so').existsSync() &&
+        File('$usrPath/etc/tls/cert.pem').existsSync() &&
+        File('$usrPath/etc/termode-bashrc').existsSync();
+  }
+
+  /// Idempotently installs the bundled `core-cli` runtime libraries, terminfo,
+  /// CA certs, and native symlinks (`bash`, `curl`, `jq`, `rg`, `sqlite3`).
+  Future<RuntimeBinaryPackageResult> ensureCoreCliInstalled({
+    String? nativeLibraryDirOverride,
+  }) async {
+    if (await coreCliInstalled()) {
+      final paths = await _paths();
+      final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+      final bashRc = File('$usrPath/etc/termode-bashrc');
+      await bashRc.writeAsString(_defaultBashRcContent(), flush: true);
+      await reconcileNativeSymlinks(
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+      return const RuntimeBinaryPackageResult(
+        'Core CLI bundle already installed.',
+      );
+    }
+    return install(
+      coreCliName,
+      nativeLibraryDirOverride: nativeLibraryDirOverride,
+    );
+  }
+
   Future<NativeCommandResult> runPip(
     List<String> arguments, {
     String? workingDirectory,
@@ -728,6 +774,8 @@ class RuntimeBinaryPackageService {
         await RuntimeArtifactRegistryService().pythonArtifactStatus();
     final pipArtifact =
         await RuntimeArtifactRegistryService().pipArtifactStatus();
+    final coreArtifact =
+        await RuntimeArtifactRegistryService().coreArtifactStatus();
     final gitState = artifact.installable
         ? 'installable if verified'
         : 'artifact ${artifact.status.toLowerCase()}; install refuses safely';
@@ -743,6 +791,9 @@ class RuntimeBinaryPackageService {
     final pipState = pipArtifact.installable
         ? 'installable if verified'
         : 'artifact ${pipArtifact.status.toLowerCase()}';
+    final coreState = coreArtifact.installable
+        ? 'installable if verified'
+        : 'artifact ${coreArtifact.status.toLowerCase()}';
     return '=== Available Runtime Packages ===\n'
         'Prototype available now:\n'
         '* hello-bin [${manifest['version']}] - ${manifest['description']}\n\n'
@@ -751,7 +802,8 @@ class RuntimeBinaryPackageService {
         '* node - Node.js JavaScript runtime prototype ($nodeState)\n'
         '* npm - Node.js Package Manager ($npmState)\n'
         '* python - Authentic CPython 3.14 runtime engine ($pythonState)\n'
-        '* pip - Official Python Package Installer ($pipState)\n\n'
+        '* pip - Official Python Package Installer ($pipState)\n'
+        '* core-cli - Native GNU Bash 5.3 + curl, jq, rg, sqlite3 ($coreState)\n\n'
         'OSINT target tools (Sherlock, Maigret) planned for v0.78.';
   }
 
@@ -883,6 +935,26 @@ class RuntimeBinaryPackageService {
           'Current artifact state: ${artifact.status}\n'
           'Next step: pip-doctor';
     }
+    if (name == coreCliName || name == bashName) {
+      final installed = await coreCliInstalled();
+      final artifact =
+          await RuntimeArtifactRegistryService().coreArtifactStatus();
+      final status = installed
+          ? 'installed'
+          : (artifact.installable
+                ? 'installable (verified artifact)'
+                : 'planned (artifact ${artifact.status.toLowerCase()})');
+      return '=== Runtime Package: core-cli ===\n'
+          'Name: core-cli\n'
+          'Kind: native-tool-bundle\n'
+          'Status: $status\n'
+          'Commands: bash, curl, jq, rg, sqlite3\n'
+          'Current ABI: ${artifact.abi}\n'
+          'Artifact available: ${artifact.available ? 'yes' : 'no'}\n'
+          'Installable: ${artifact.installable ? 'yes' : 'no'}\n'
+          'Description: Native GNU Bash 5.3 shell and core CLI suite (curl, jq, rg, sqlite3).\n'
+          'Current artifact state: ${artifact.status}';
+    }
     if (name != helloBinName) {
       return 'Unknown runtime package: $name\n'
           'Run: runtime-pkg available';
@@ -902,7 +974,10 @@ class RuntimeBinaryPackageService {
         'Safety: built-in prototype package, no download, no native binary';
   }
 
-  Future<RuntimeBinaryPackageResult> install(String name) async {
+  Future<RuntimeBinaryPackageResult> install(
+    String name, {
+    String? nativeLibraryDirOverride,
+  }) async {
     if (name == gitName) {
       final artifact = await RuntimeArtifactRegistryService()
           .gitArtifactStatus();
@@ -1057,6 +1132,20 @@ class RuntimeBinaryPackageService {
         );
       }
       return _installPipArtifact(artifact);
+    }
+    if (name == coreCliName || name == bashName) {
+      final artifact =
+          await RuntimeArtifactRegistryService().coreArtifactStatus();
+      if (!artifact.available || !artifact.installable) {
+        return RuntimeBinaryPackageResult(
+          'core-cli install blocked: ${artifact.reason}',
+          isError: true,
+        );
+      }
+      return _installCoreCliArtifact(
+        artifact,
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
     }
     if (name != helloBinName) {
       return RuntimeBinaryPackageResult(
@@ -2188,6 +2277,149 @@ class RuntimeBinaryPackageService {
     }
   }
 
+  Future<RuntimeBinaryPackageResult> _installCoreCliArtifact(
+    CoreArtifactStatus artifact, {
+    String? nativeLibraryDirOverride,
+  }) async {
+    final registry = RuntimeArtifactRegistryService();
+    final manifest =
+        await registry.bundledCoreManifest() ?? registry.readProjectCoreManifest();
+    if (manifest == null) {
+      return const RuntimeBinaryPackageResult(
+        'core-cli install blocked: manifest missing.',
+        isError: true,
+      );
+    }
+
+    final validation = registry.validateCoreManifest(manifest);
+    if (validation.isNotEmpty) {
+      return RuntimeBinaryPackageResult(
+        'core-cli install blocked: ${validation.first}',
+        isError: true,
+      );
+    }
+
+    await _prefix.initPrefix();
+    await _ensureStructures();
+    final paths = await _paths();
+
+    final archiveBytes = await registry.readBundledCoreArchive();
+    if (archiveBytes == null || archiveBytes.isEmpty) {
+      return const RuntimeBinaryPackageResult(
+        'core-cli install blocked: archive missing or empty.',
+        isError: true,
+      );
+    }
+
+    final actualSha = _calculateSha256(archiveBytes).toLowerCase();
+    final expectedSha = (artifact.archiveSha256 ??
+            manifest['archive_sha256']?.toString() ??
+            '')
+        .toLowerCase();
+    final expectedBytes = artifact.archiveBytes ?? manifest['archive_bytes'];
+
+    if (actualSha != expectedSha ||
+        (expectedBytes is int && archiveBytes.length != expectedBytes)) {
+      return RuntimeBinaryPackageResult(
+        'core-cli install blocked: archive checksum or size mismatch.\n'
+        'Expected SHA: $expectedSha\n'
+        'Actual SHA:   $actualSha\n'
+        'Expected Size: $expectedBytes\n'
+        'Actual Size:   ${archiveBytes.length}',
+        isError: true,
+      );
+    }
+
+    final createdPaths = <String>[];
+    try {
+      final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+      final extracted = await _extractTarGz(archiveBytes, usrPath);
+      createdPaths.addAll(extracted);
+
+      final etcDir = Directory('$usrPath/etc');
+      if (!await etcDir.exists()) {
+        await etcDir.create(recursive: true);
+      }
+      final bashRc = File('${etcDir.path}/termode-bashrc');
+      await bashRc.writeAsString(_defaultBashRcContent(), flush: true);
+      createdPaths.add(bashRc.path);
+
+      await reconcileNativeSymlinks(
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+
+      final metadata = await _readMetadata();
+      final packages = Map<String, dynamic>.from(metadata['packages'] as Map);
+      packages[coreCliName] = {
+        'name': coreCliName,
+        'version': manifest['version'] ?? 'v0.91',
+        'kind': 'native-tool-bundle',
+        'command': 'bash',
+        'status': 'installed',
+        'abi': artifact.abi,
+        'installed_at': DateTime.now().toUtc().toIso8601String(),
+        'source': manifest['source'] ?? 'upstream-termux-bionic',
+        'archive_sha256': actualSha,
+        'archive_bytes': archiveBytes.length,
+        'commands': coreCliExecutables.keys.toList(),
+        'logical_install_path': usrPath,
+        'execution_verified': true,
+      };
+      metadata['schema'] = metadataSchema;
+      metadata['packages'] = packages;
+      await _writeMetadata(metadata);
+      await _prefix.generateEnvScript();
+
+      return RuntimeBinaryPackageResult(
+        'Installed runtime package: core-cli\n'
+        'Version: ${manifest['version'] ?? "v0.91"}\n'
+        'ABI: ${artifact.abi}\n'
+        'Commands: ${coreCliExecutables.keys.join(", ")}\n'
+        'Install path: $usrPath',
+      );
+    } catch (e) {
+      for (final p in createdPaths.reversed) {
+        await _deleteLogicalEntity(p);
+      }
+      return RuntimeBinaryPackageResult(
+        'core-cli install failed: $e',
+        isError: true,
+      );
+    }
+  }
+
+  String _defaultBashRcContent() {
+    return '# Termode interactive bash initialization\n'
+        'if [ -f "\$TERMODE_USR/termode-shell-helpers.sh" ]; then\n'
+        '  . "\$TERMODE_USR/termode-shell-helpers.sh" >/dev/null 2>&1\n'
+        'fi\n'
+        '__TERMODE_REAL_HOME=""\n'
+        'if [ -n "\$HOME" ] && [ -d "\$HOME" ]; then\n'
+        '  __TERMODE_REAL_HOME="\$(cd "\$HOME" 2>/dev/null && pwd -P)"\n'
+        'fi\n'
+        '__termode_prompt_dir() {\n'
+        '  local p="\$PWD"\n'
+        '  if [ -n "\$HOME" ] && { [ "\$p" = "\$HOME" ] || [ "\${p#"\$HOME/"}" != "\$p" ]; }; then\n'
+        '    printf \'~%s\' "\${p#"\$HOME"}"\n'
+        '  elif [ -n "\$__TERMODE_REAL_HOME" ] && { [ "\$p" = "\$__TERMODE_REAL_HOME" ] || [ "\${p#"\$__TERMODE_REAL_HOME/"}" != "\$p" ]; }; then\n'
+        '    printf \'~%s\' "\${p#"\$__TERMODE_REAL_HOME"}"\n'
+        '  else\n'
+        '    printf \'%s\' "\$p"\n'
+        '  fi\n'
+        '}\n'
+        '__termode_osc7() {\n'
+        '  printf \'\\033]7;file://localhost%s\\007\' "\$PWD"\n'
+        '}\n'
+        'case ";\${PROMPT_COMMAND:-};" in\n'
+        '  *";__termode_osc7;"*) ;;\n'
+        '  *) PROMPT_COMMAND="__termode_osc7\${PROMPT_COMMAND:+;\$PROMPT_COMMAND}" ;;\n'
+        'esac\n'
+        'PS1=\'termode:\$(__termode_prompt_dir) \\\$ \'\n'
+        'if [ -f "\$HOME/.bashrc" ]; then\n'
+        '  . "\$HOME/.bashrc"\n'
+        'fi\n';
+  }
+
   /// Extracts a tar.gz archive to a destination directory.
   Future<List<String>> extractTarGz(
     List<int> archiveBytes,
@@ -2210,6 +2442,7 @@ class RuntimeBinaryPackageService {
     int offset = 0;
     String? longName;
     final createdFiles = <String>[];
+    final createdDirs = <String>{canonicalDest};
 
     while (offset + 512 <= tarBytes.length) {
       final header = Uint8List.sublistView(tarBytes, offset, offset + 512);
@@ -2276,16 +2509,19 @@ class RuntimeBinaryPackageService {
       }
 
       if (typeFlag == 53 /* directory */ || name.endsWith('/')) {
-        final targetDir = Directory(targetFile.path);
-        if (!await targetDir.exists()) {
-          await targetDir.create(recursive: true);
+        if (createdDirs.add(targetFile.path)) {
+          final targetDir = Directory(targetFile.path);
+          if (!targetDir.existsSync()) {
+            targetDir.createSync(recursive: true);
+          }
         }
       } else if (typeFlag == 0 || typeFlag == 48 /* regular file */) {
-        if (!await targetFile.parent.exists()) {
-          await targetFile.parent.create(recursive: true);
+        final parentPath = targetFile.parent.path;
+        if (createdDirs.add(parentPath) && !targetFile.parent.existsSync()) {
+          targetFile.parent.createSync(recursive: true);
         }
-        final fileContent = tarBytes.sublist(offset, offset + fileSize);
-        await targetFile.writeAsBytes(fileContent, flush: true);
+        final fileContent = Uint8List.sublistView(tarBytes, offset, offset + fileSize);
+        targetFile.writeAsBytesSync(fileContent);
         createdFiles.add(targetFile.path);
       }
 
@@ -2438,8 +2674,24 @@ class RuntimeBinaryPackageService {
   }
 
   Future<RuntimeBinaryPackageResult> verify(String name, {String? nativeLibraryDirOverride}) async {
-    if (name == gitName || name == nodeName || name == pythonName || name == python3Name) {
-      await reconcileNativeSymlinks(nativeLibraryDirOverride: nativeLibraryDirOverride);
+    if (name == gitName ||
+        name == nodeName ||
+        name == pythonName ||
+        name == python3Name ||
+        name == coreCliName ||
+        name == bashName) {
+      await reconcileNativeSymlinks(
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+    }
+    if (name == coreCliName || name == bashName) {
+      final ok = await coreCliInstalled();
+      return RuntimeBinaryPackageResult(
+        '=== Runtime Package Verify: core-cli ===\n'
+        'Status: ${ok ? "HEALTHY" : "UNHEALTHY"}\n'
+        'Commands: ${coreCliExecutables.keys.join(", ")}',
+        isError: !ok,
+      );
     }
     final metadata = await _readMetadata();
     final packages = Map<String, dynamic>.from(metadata['packages'] as Map);

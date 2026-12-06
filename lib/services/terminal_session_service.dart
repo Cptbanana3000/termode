@@ -13,6 +13,7 @@ import 'settings_service.dart';
 import 'ansi_parser.dart';
 import 'file_explorer_service.dart';
 import 'preview_service.dart';
+import 'runtime_binary_package_service.dart';
 import 'runtime_bootstrap_service.dart';
 import 'runtime_prefix_service.dart';
 
@@ -1984,6 +1985,10 @@ class TerminalSessionService extends ChangeNotifier {
     final session = _sessions[sessionIndex];
     if (session.isRealPtyActive) return true;
     if (session.isPtyInitializing) return false;
+
+    if (Platform.isAndroid) {
+      await RuntimeBinaryPackageService().ensureCoreCliInstalled();
+    }
 
     final effectiveCols =
         (cols ?? session.lastResizeCols ?? _lastViewportCols ?? 80).clamp(

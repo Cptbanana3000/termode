@@ -15,7 +15,10 @@ void main() async {
   // Bootstrap the runtime folders inside the sandbox
   await RuntimeBootstrapService().init();
 
-  // Reconcile native library symlinks (python3, node, git) after installs/updates
+  // Ensure bundled GNU Bash + Core CLI runtime libs & native symlinks are ready
+  await RuntimeBinaryPackageService().ensureCoreCliInstalled();
+
+  // Reconcile native library symlinks (python3, node, git, bash, curl, jq, rg, sqlite3)
   await RuntimeBinaryPackageService().reconcileNativeSymlinks();
 
   // Generate / refresh shell helpers with any installed CLI tools

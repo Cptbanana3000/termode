@@ -114,6 +114,16 @@ class RuntimeArtifactRegistryService {
   static const String sherlockProjectArchivePath =
       'tools/runtime-artifacts/osint/universal/sherlock.tar.gz';
 
+  static const String coreArtifactsRoot = 'tools/runtime-artifacts/core';
+  static const String bundledCoreManifestAsset =
+      'tools/runtime-artifacts/core/arm64-v8a/manifest.json';
+  static const String bundledCoreArchiveAsset =
+      'tools/runtime-artifacts/core/arm64-v8a/core-cli.tar.gz';
+  static const String coreProjectManifestPath =
+      'tools/runtime-artifacts/core/arm64-v8a/manifest.json';
+  static const String coreProjectArchivePath =
+      'tools/runtime-artifacts/core/arm64-v8a/core-cli.tar.gz';
+
   /// Whether v0.64 declares the reviewed Git artifact in Flutter assets.
   bool bundledGitArtifactExists() => true;
 
@@ -131,6 +141,9 @@ class RuntimeArtifactRegistryService {
 
   /// Whether v0.78 declares the reviewed Sherlock OSINT artifact in Flutter assets.
   bool bundledSherlockArtifactExists() => true;
+
+  /// Whether v0.91 declares the reviewed Core CLI artifact (bash, curl, jq, rg, sqlite3).
+  bool bundledCoreArtifactExists() => true;
 
   Future<Map<String, dynamic>?> bundledPipManifest() async {
     try {
@@ -260,6 +273,118 @@ class RuntimeArtifactRegistryService {
 
   Map<String, dynamic>? readProjectPythonManifest() =>
       _readJsonMap(pythonProjectManifestPath);
+
+  Future<Map<String, dynamic>?> bundledCoreManifest() async {
+    try {
+      final decoded = jsonDecode(
+        await rootBundle.loadString(bundledCoreManifestAsset),
+      );
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      final fallback = File(coreProjectManifestPath);
+      if (fallback.existsSync()) {
+        try {
+          final decoded = jsonDecode(fallback.readAsStringSync());
+          return decoded is Map<String, dynamic> ? decoded : null;
+        } catch (_) {}
+      }
+      return null;
+    }
+  }
+
+  Future<List<int>?> readBundledCoreArchive() async {
+    try {
+      final data = await rootBundle.load(bundledCoreArchiveAsset);
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {
+      final fallback = File(coreProjectArchivePath);
+      if (fallback.existsSync()) {
+        return fallback.readAsBytesSync();
+      }
+      return null;
+    }
+  }
+
+  Map<String, dynamic>? readProjectCoreManifest() =>
+      _readJsonMap(coreProjectManifestPath);
+
+  List<String> validateCoreManifest(Map<String, dynamic> manifest) {
+    final errors = <String>[];
+    final name = manifest['name']?.toString() ?? '';
+    final abi = manifest['abi']?.toString() ?? '';
+    final archive = manifest['archive_name']?.toString() ?? '';
+    final archiveSha = manifest['archive_sha256']?.toString() ?? '';
+    final archiveBytes = manifest['archive_bytes'];
+    final binaries = manifest['binaries'];
+
+    if (name != 'core-cli') errors.add('invalid package name');
+    if (abi != 'arm64-v8a') errors.add('unsupported ABI');
+    if (archive.trim().isEmpty) errors.add('missing archive_name');
+    if (archiveSha.length != 64) errors.add('invalid archive_sha256');
+    if (archiveBytes is! int || archiveBytes <= 0) {
+      errors.add('invalid archive_bytes');
+    }
+    if (binaries is! List || binaries.isEmpty) {
+      errors.add('missing binaries list');
+    }
+    return errors;
+  }
+
+  Future<CoreArtifactStatus> coreArtifactStatus() async {
+    final abi = await currentAbi();
+    Map<String, dynamic>? manifest = await bundledCoreManifest();
+    var location = 'bundled';
+    if (manifest == null) {
+      manifest = readProjectCoreManifest();
+      location = 'project';
+    }
+    if (manifest == null) {
+      return CoreArtifactStatus(
+        available: false,
+        installable: false,
+        abi: abi,
+        source: 'none',
+        reason: 'No core-cli artifact manifest found.',
+        status: 'UNAVAILABLE',
+        location: location,
+      );
+    }
+    final errors = validateCoreManifest(manifest);
+    if (errors.isNotEmpty) {
+      return CoreArtifactStatus(
+        available: true,
+        installable: false,
+        abi: abi,
+        source: manifest['source']?.toString() ?? 'bundled',
+        reason: 'Manifest invalid: ${errors.first}',
+        status: 'INVALID',
+        location: location,
+      );
+    }
+    if (abi != 'arm64-v8a') {
+      return CoreArtifactStatus(
+        available: true,
+        installable: false,
+        abi: abi,
+        source: manifest['source']?.toString() ?? 'upstream-termux-bionic',
+        reason: 'Core CLI bundle targets arm64-v8a (current ABI: $abi).',
+        status: 'INCOMPATIBLE',
+        location: location,
+      );
+    }
+    return CoreArtifactStatus(
+      available: true,
+      installable: true,
+      abi: abi,
+      source: manifest['source']?.toString() ?? 'upstream-termux-bionic',
+      reason: 'Valid arm64-v8a core-cli manifest and archive found.',
+      status: 'AVAILABLE',
+      location: location,
+      version: manifest['version']?.toString() ?? 'v0.91',
+      archiveSha256: manifest['archive_sha256']?.toString().toLowerCase(),
+      archiveBytes: manifest['archive_bytes'] as int?,
+    );
+  }
 
   Future<List<int>?> readBundledPythonFile(String relativePath) async {
     if (!_isSafeRelativePath(relativePath)) return null;
@@ -1576,6 +1701,32 @@ class PipArtifactStatus {
     required this.status,
     required this.templatePresent,
     required this.manifestPresent,
+    required this.location,
+    this.version = '',
+    this.archiveSha256,
+    this.archiveBytes,
+  });
+}
+
+class CoreArtifactStatus {
+  final bool available;
+  final bool installable;
+  final String abi;
+  final String source;
+  final String reason;
+  final String status;
+  final String location;
+  final String version;
+  final String? archiveSha256;
+  final int? archiveBytes;
+
+  const CoreArtifactStatus({
+    required this.available,
+    required this.installable,
+    required this.abi,
+    required this.source,
+    required this.reason,
+    required this.status,
     required this.location,
     this.version = '',
     this.archiveSha256,
