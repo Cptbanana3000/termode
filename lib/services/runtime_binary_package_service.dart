@@ -48,6 +48,17 @@ class RuntimeBinaryPackageService {
     'rg': 'libtermode_rg_exec.so',
     'sqlite3': 'libtermode_sqlite3_exec.so',
   };
+  static const String openSshName = 'openssh';
+  static const String sshName = 'ssh';
+  static const Map<String, String> openSshExecutables = {
+    'ssh': 'libtermode_ssh_exec.so',
+    'scp': 'libtermode_scp_exec.so',
+    'sftp': 'libtermode_sftp_exec.so',
+    'ssh-keygen': 'libtermode_ssh_keygen_exec.so',
+    'ssh-keyscan': 'libtermode_ssh_keyscan_exec.so',
+    'ssh-agent': 'libtermode_ssh_agent_exec.so',
+    'ssh-add': 'libtermode_ssh_add_exec.so',
+  };
   static const String helloBinOutput =
       'Hello from Termode binary package prototype.';
   static const String _helloBinContent =
@@ -577,6 +588,8 @@ class RuntimeBinaryPackageService {
         'git': '$nativeLibraryDir/libtermode_git_exec.so',
         for (final entry in coreCliExecutables.entries)
           entry.key: '$nativeLibraryDir/${entry.value}',
+        for (final entry in openSshExecutables.entries)
+          entry.key: '$nativeLibraryDir/${entry.value}',
       };
 
       for (final entry in linksToReconcile.entries) {
@@ -722,6 +735,81 @@ class RuntimeBinaryPackageService {
         File('$usrPath/etc/termode-bashrc').existsSync();
   }
 
+  /// Returns true when OpenSSH shared libraries and ssh_config are extracted
+  /// in `$TERMODE_USR`.
+  Future<bool> openSshInstalled() async {
+    final paths = await _paths();
+    final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+    return File('$usrPath/lib/libkrb5.so.3').existsSync() &&
+        File('$usrPath/lib/libldns.so').existsSync() &&
+        File('$usrPath/lib/libedit.so').existsSync() &&
+        File('$usrPath/lib/libandroid-glob.so').existsSync() &&
+        File('$usrPath/etc/ssh/ssh_config').existsSync();
+  }
+
+  /// Generates the OpenSSH client configuration pointing `UserKnownHostsFile`,
+  /// `IdentityFile`, and user config `Include` at Termode's sandbox `$HOME`.
+  static String defaultOpenSshConfigContent(String homePath) {
+    final normalizedHome = homePath.endsWith('/')
+        ? homePath.substring(0, homePath.length - 1)
+        : homePath;
+    return '# Termode OpenSSH client configuration (overrides Termux compiled-in HOME)\n'
+        'Include $normalizedHome/.ssh/config\n'
+        'Host *\n'
+        '  UserKnownHostsFile $normalizedHome/.ssh/known_hosts $normalizedHome/.ssh/known_hosts2\n'
+        '  IdentityFile $normalizedHome/.ssh/id_ed25519\n'
+        '  IdentityFile $normalizedHome/.ssh/id_ecdsa\n'
+        '  IdentityFile $normalizedHome/.ssh/id_rsa\n'
+        '  ServerAliveInterval 60\n'
+        '  ServerAliveCountMax 3\n'
+        '  AddKeysToAgent yes\n';
+  }
+
+  Future<void> _writeTermodeOpenSshConfig(
+    String usrPath,
+    String homePath, {
+    List<String>? createdPaths,
+  }) async {
+    if (usrPath.isEmpty || homePath.isEmpty) return;
+    final sshEtcDir = Directory('$usrPath/etc/ssh');
+    if (!sshEtcDir.existsSync()) {
+      sshEtcDir.createSync(recursive: true);
+    }
+    final cfg = File('${sshEtcDir.path}/termode_ssh_config');
+    await cfg.writeAsString(defaultOpenSshConfigContent(homePath), flush: true);
+    createdPaths?.add(cfg.path);
+  }
+
+  /// Idempotently installs the bundled OpenSSH runtime libraries, ssh_config,
+  /// and native symlinks (`ssh`, `scp`, `sftp`, `ssh-keygen`, `ssh-keyscan`,
+  /// `ssh-agent`, `ssh-add`).
+  Future<RuntimeBinaryPackageResult> ensureOpenSshInstalled({
+    String? nativeLibraryDirOverride,
+  }) async {
+    final paths = await _paths();
+    final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+    final homePath = paths['home'] ?? '';
+    if (homePath.isNotEmpty) {
+      final sshDir = Directory('$homePath/.ssh');
+      if (!sshDir.existsSync()) {
+        sshDir.createSync(recursive: true);
+      }
+    }
+    if (await openSshInstalled()) {
+      await _writeTermodeOpenSshConfig(usrPath, homePath);
+      await reconcileNativeSymlinks(
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+      return const RuntimeBinaryPackageResult(
+        'OpenSSH bundle already installed.',
+      );
+    }
+    return install(
+      openSshName,
+      nativeLibraryDirOverride: nativeLibraryDirOverride,
+    );
+  }
+
   /// Idempotently installs the bundled `core-cli` runtime libraries, terminfo,
   /// CA certs, and native symlinks (`bash`, `curl`, `jq`, `rg`, `sqlite3`).
   Future<RuntimeBinaryPackageResult> ensureCoreCliInstalled({
@@ -776,6 +864,8 @@ class RuntimeBinaryPackageService {
         await RuntimeArtifactRegistryService().pipArtifactStatus();
     final coreArtifact =
         await RuntimeArtifactRegistryService().coreArtifactStatus();
+    final openSshArtifact =
+        await RuntimeArtifactRegistryService().openSshArtifactStatus();
     final gitState = artifact.installable
         ? 'installable if verified'
         : 'artifact ${artifact.status.toLowerCase()}; install refuses safely';
@@ -794,6 +884,9 @@ class RuntimeBinaryPackageService {
     final coreState = coreArtifact.installable
         ? 'installable if verified'
         : 'artifact ${coreArtifact.status.toLowerCase()}';
+    final openSshState = openSshArtifact.installable
+        ? 'installable if verified'
+        : 'artifact ${openSshArtifact.status.toLowerCase()}';
     return '=== Available Runtime Packages ===\n'
         'Prototype available now:\n'
         '* hello-bin [${manifest['version']}] - ${manifest['description']}\n\n'
@@ -803,7 +896,8 @@ class RuntimeBinaryPackageService {
         '* npm - Node.js Package Manager ($npmState)\n'
         '* python - Authentic CPython 3.14 runtime engine ($pythonState)\n'
         '* pip - Official Python Package Installer ($pipState)\n'
-        '* core-cli - Native GNU Bash 5.3 + curl, jq, rg, sqlite3 ($coreState)\n\n'
+        '* core-cli - Native GNU Bash 5.3 + curl, jq, rg, sqlite3 ($coreState)\n'
+        '* openssh - Native OpenSSH 10.6p2 suite (ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add) ($openSshState)\n\n'
         'OSINT target tools (Sherlock, Maigret) planned for v0.78.';
   }
 
@@ -953,6 +1047,26 @@ class RuntimeBinaryPackageService {
           'Artifact available: ${artifact.available ? 'yes' : 'no'}\n'
           'Installable: ${artifact.installable ? 'yes' : 'no'}\n'
           'Description: Native GNU Bash 5.3 shell and core CLI suite (curl, jq, rg, sqlite3).\n'
+          'Current artifact state: ${artifact.status}';
+    }
+    if (name == openSshName || name == sshName) {
+      final installed = await openSshInstalled();
+      final artifact =
+          await RuntimeArtifactRegistryService().openSshArtifactStatus();
+      final status = installed
+          ? 'installed'
+          : (artifact.installable
+                ? 'installable (verified artifact)'
+                : 'planned (artifact ${artifact.status.toLowerCase()})');
+      return '=== Runtime Package: openssh ===\n'
+          'Name: openssh\n'
+          'Kind: native-tool-bundle\n'
+          'Status: $status\n'
+          'Commands: ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add\n'
+          'Current ABI: ${artifact.abi}\n'
+          'Artifact available: ${artifact.available ? 'yes' : 'no'}\n'
+          'Installable: ${artifact.installable ? 'yes' : 'no'}\n'
+          'Description: Native OpenSSH 10.6p2 client suite for SSH remotes, SCP, and SFTP.\n'
           'Current artifact state: ${artifact.status}';
     }
     if (name != helloBinName) {
@@ -1143,6 +1257,20 @@ class RuntimeBinaryPackageService {
         );
       }
       return _installCoreCliArtifact(
+        artifact,
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+    }
+    if (name == openSshName || name == sshName) {
+      final artifact =
+          await RuntimeArtifactRegistryService().openSshArtifactStatus();
+      if (!artifact.available || !artifact.installable) {
+        return RuntimeBinaryPackageResult(
+          'openssh install blocked: ${artifact.reason}',
+          isError: true,
+        );
+      }
+      return _installOpenSshArtifact(
         artifact,
         nativeLibraryDirOverride: nativeLibraryDirOverride,
       );
@@ -2277,24 +2405,32 @@ class RuntimeBinaryPackageService {
     }
   }
 
-  Future<RuntimeBinaryPackageResult> _installCoreCliArtifact(
-    CoreArtifactStatus artifact, {
+  Future<RuntimeBinaryPackageResult> _installNativeBundleArtifact({
+    required String packageName,
+    required String defaultVersion,
+    required String primaryCommand,
+    required List<String> commands,
+    required String abi,
+    required String? expectedArchiveSha256,
+    required int? expectedArchiveBytes,
+    required Map<String, dynamic>? manifest,
+    required List<String> Function(Map<String, dynamic>) validateManifest,
+    required Future<List<int>?> Function() readArchive,
+    required Future<void> Function(String usrPath, List<String> createdPaths)
+    afterExtract,
     String? nativeLibraryDirOverride,
   }) async {
-    final registry = RuntimeArtifactRegistryService();
-    final manifest =
-        await registry.bundledCoreManifest() ?? registry.readProjectCoreManifest();
     if (manifest == null) {
-      return const RuntimeBinaryPackageResult(
-        'core-cli install blocked: manifest missing.',
+      return RuntimeBinaryPackageResult(
+        '$packageName install blocked: manifest missing.',
         isError: true,
       );
     }
 
-    final validation = registry.validateCoreManifest(manifest);
+    final validation = validateManifest(manifest);
     if (validation.isNotEmpty) {
       return RuntimeBinaryPackageResult(
-        'core-cli install blocked: ${validation.first}',
+        '$packageName install blocked: ${validation.first}',
         isError: true,
       );
     }
@@ -2303,25 +2439,25 @@ class RuntimeBinaryPackageService {
     await _ensureStructures();
     final paths = await _paths();
 
-    final archiveBytes = await registry.readBundledCoreArchive();
+    final archiveBytes = await readArchive();
     if (archiveBytes == null || archiveBytes.isEmpty) {
-      return const RuntimeBinaryPackageResult(
-        'core-cli install blocked: archive missing or empty.',
+      return RuntimeBinaryPackageResult(
+        '$packageName install blocked: archive missing or empty.',
         isError: true,
       );
     }
 
     final actualSha = _calculateSha256(archiveBytes).toLowerCase();
-    final expectedSha = (artifact.archiveSha256 ??
+    final expectedSha = (expectedArchiveSha256 ??
             manifest['archive_sha256']?.toString() ??
             '')
         .toLowerCase();
-    final expectedBytes = artifact.archiveBytes ?? manifest['archive_bytes'];
+    final expectedBytes = expectedArchiveBytes ?? manifest['archive_bytes'];
 
     if (actualSha != expectedSha ||
         (expectedBytes is int && archiveBytes.length != expectedBytes)) {
       return RuntimeBinaryPackageResult(
-        'core-cli install blocked: archive checksum or size mismatch.\n'
+        '$packageName install blocked: archive checksum or size mismatch.\n'
         'Expected SHA: $expectedSha\n'
         'Actual SHA:   $actualSha\n'
         'Expected Size: $expectedBytes\n'
@@ -2336,13 +2472,7 @@ class RuntimeBinaryPackageService {
       final extracted = await _extractTarGz(archiveBytes, usrPath);
       createdPaths.addAll(extracted);
 
-      final etcDir = Directory('$usrPath/etc');
-      if (!await etcDir.exists()) {
-        await etcDir.create(recursive: true);
-      }
-      final bashRc = File('${etcDir.path}/termode-bashrc');
-      await bashRc.writeAsString(_defaultBashRcContent(), flush: true);
-      createdPaths.add(bashRc.path);
+      await afterExtract(usrPath, createdPaths);
 
       await reconcileNativeSymlinks(
         nativeLibraryDirOverride: nativeLibraryDirOverride,
@@ -2350,18 +2480,19 @@ class RuntimeBinaryPackageService {
 
       final metadata = await _readMetadata();
       final packages = Map<String, dynamic>.from(metadata['packages'] as Map);
-      packages[coreCliName] = {
-        'name': coreCliName,
-        'version': manifest['version'] ?? 'v0.91',
+      final version = manifest['version']?.toString() ?? defaultVersion;
+      packages[packageName] = {
+        'name': packageName,
+        'version': version,
         'kind': 'native-tool-bundle',
-        'command': 'bash',
+        'command': primaryCommand,
         'status': 'installed',
-        'abi': artifact.abi,
+        'abi': abi,
         'installed_at': DateTime.now().toUtc().toIso8601String(),
         'source': manifest['source'] ?? 'upstream-termux-bionic',
         'archive_sha256': actualSha,
         'archive_bytes': archiveBytes.length,
-        'commands': coreCliExecutables.keys.toList(),
+        'commands': commands,
         'logical_install_path': usrPath,
         'execution_verified': true,
       };
@@ -2371,10 +2502,10 @@ class RuntimeBinaryPackageService {
       await _prefix.generateEnvScript();
 
       return RuntimeBinaryPackageResult(
-        'Installed runtime package: core-cli\n'
-        'Version: ${manifest['version'] ?? "v0.91"}\n'
-        'ABI: ${artifact.abi}\n'
-        'Commands: ${coreCliExecutables.keys.join(", ")}\n'
+        'Installed runtime package: $packageName\n'
+        'Version: $version\n'
+        'ABI: $abi\n'
+        'Commands: ${commands.join(", ")}\n'
         'Install path: $usrPath',
       );
     } catch (e) {
@@ -2382,10 +2513,79 @@ class RuntimeBinaryPackageService {
         await _deleteLogicalEntity(p);
       }
       return RuntimeBinaryPackageResult(
-        'core-cli install failed: $e',
+        '$packageName install failed: $e',
         isError: true,
       );
     }
+  }
+
+  Future<RuntimeBinaryPackageResult> _installCoreCliArtifact(
+    CoreArtifactStatus artifact, {
+    String? nativeLibraryDirOverride,
+  }) async {
+    final registry = RuntimeArtifactRegistryService();
+    final manifest =
+        await registry.bundledCoreManifest() ?? registry.readProjectCoreManifest();
+    return _installNativeBundleArtifact(
+      packageName: coreCliName,
+      defaultVersion: 'v0.91',
+      primaryCommand: 'bash',
+      commands: coreCliExecutables.keys.toList(),
+      abi: artifact.abi,
+      expectedArchiveSha256: artifact.archiveSha256,
+      expectedArchiveBytes: artifact.archiveBytes,
+      manifest: manifest,
+      validateManifest: registry.validateCoreManifest,
+      readArchive: registry.readBundledCoreArchive,
+      nativeLibraryDirOverride: nativeLibraryDirOverride,
+      afterExtract: (usrPath, createdPaths) async {
+        final etcDir = Directory('$usrPath/etc');
+        if (!await etcDir.exists()) {
+          await etcDir.create(recursive: true);
+        }
+        final bashRc = File('${etcDir.path}/termode-bashrc');
+        await bashRc.writeAsString(_defaultBashRcContent(), flush: true);
+        createdPaths.add(bashRc.path);
+      },
+    );
+  }
+
+  Future<RuntimeBinaryPackageResult> _installOpenSshArtifact(
+    OpenSshArtifactStatus artifact, {
+    String? nativeLibraryDirOverride,
+  }) async {
+    final registry = RuntimeArtifactRegistryService();
+    final manifest =
+        await registry.bundledOpenSshManifest() ??
+        registry.readProjectOpenSshManifest();
+    final paths = await _paths();
+    final homePath = paths['home'] ?? '';
+    return _installNativeBundleArtifact(
+      packageName: openSshName,
+      defaultVersion: '10.6p2',
+      primaryCommand: 'ssh',
+      commands: openSshExecutables.keys.toList(),
+      abi: artifact.abi,
+      expectedArchiveSha256: artifact.archiveSha256,
+      expectedArchiveBytes: artifact.archiveBytes,
+      manifest: manifest,
+      validateManifest: registry.validateOpenSshManifest,
+      readArchive: registry.readBundledOpenSshArchive,
+      nativeLibraryDirOverride: nativeLibraryDirOverride,
+      afterExtract: (usrPath, createdPaths) async {
+        if (homePath.isNotEmpty) {
+          final sshDir = Directory('$homePath/.ssh');
+          if (!sshDir.existsSync()) {
+            sshDir.createSync(recursive: true);
+          }
+          await _writeTermodeOpenSshConfig(
+            usrPath,
+            homePath,
+            createdPaths: createdPaths,
+          );
+        }
+      },
+    );
   }
 
   String _defaultBashRcContent() {
@@ -2415,6 +2615,56 @@ class RuntimeBinaryPackageService {
         '  *) PROMPT_COMMAND="__termode_osc7\${PROMPT_COMMAND:+;\$PROMPT_COMMAND}" ;;\n'
         'esac\n'
         'PS1=\'termode:\$(__termode_prompt_dir) \\\$ \'\n'
+        '__termode_has_flag() {\n'
+        '  local flag="\$1"; shift\n'
+        '  local arg\n'
+        '  for arg in "\$@"; do\n'
+        '    case "\$arg" in\n'
+        '      "\$flag"|"\$flag"*) return 0 ;;\n'
+        '    esac\n'
+        '  done\n'
+        '  return 1\n'
+        '}\n'
+        'ssh() {\n'
+        '  if ! __termode_has_flag -F "\$@" && [ -f "\$TERMODE_USR/etc/ssh/termode_ssh_config" ]; then\n'
+        '    command ssh -F "\$TERMODE_USR/etc/ssh/termode_ssh_config" "\$@"\n'
+        '  else\n'
+        '    command ssh "\$@"\n'
+        '  fi\n'
+        '}\n'
+        'scp() {\n'
+        '  local extra=()\n'
+        '  if ! __termode_has_flag -S "\$@" && [ -x "\$TERMODE_BIN/ssh" ]; then\n'
+        '    extra+=(-S "\$TERMODE_BIN/ssh")\n'
+        '  fi\n'
+        '  if ! __termode_has_flag -F "\$@" && [ -f "\$TERMODE_USR/etc/ssh/termode_ssh_config" ]; then\n'
+        '    extra+=(-F "\$TERMODE_USR/etc/ssh/termode_ssh_config")\n'
+        '  fi\n'
+        '  command scp "\${extra[@]}" "\$@"\n'
+        '}\n'
+        'sftp() {\n'
+        '  local extra=()\n'
+        '  if ! __termode_has_flag -S "\$@" && [ -x "\$TERMODE_BIN/ssh" ]; then\n'
+        '    extra+=(-S "\$TERMODE_BIN/ssh")\n'
+        '  fi\n'
+        '  if ! __termode_has_flag -F "\$@" && [ -f "\$TERMODE_USR/etc/ssh/termode_ssh_config" ]; then\n'
+        '    extra+=(-F "\$TERMODE_USR/etc/ssh/termode_ssh_config")\n'
+        '  fi\n'
+        '  command sftp "\${extra[@]}" "\$@"\n'
+        '}\n'
+        'ssh-add() {\n'
+        '  if [ "\$#" -eq 0 ]; then\n'
+        '    local keys=() k\n'
+        '    for k in "\$HOME/.ssh/id_ed25519" "\$HOME/.ssh/id_ecdsa" "\$HOME/.ssh/id_rsa"; do\n'
+        '      [ -f "\$k" ] && keys+=("\$k")\n'
+        '    done\n'
+        '    if [ "\${#keys[@]}" -gt 0 ]; then\n'
+        '      command ssh-add "\${keys[@]}"\n'
+        '      return \$?\n'
+        '    fi\n'
+        '  fi\n'
+        '  command ssh-add "\$@"\n'
+        '}\n'
         'if [ -f "\$HOME/.bashrc" ]; then\n'
         '  . "\$HOME/.bashrc"\n'
         'fi\n';
@@ -2679,7 +2929,9 @@ class RuntimeBinaryPackageService {
         name == pythonName ||
         name == python3Name ||
         name == coreCliName ||
-        name == bashName) {
+        name == bashName ||
+        name == openSshName ||
+        name == sshName) {
       await reconcileNativeSymlinks(
         nativeLibraryDirOverride: nativeLibraryDirOverride,
       );
@@ -2690,6 +2942,15 @@ class RuntimeBinaryPackageService {
         '=== Runtime Package Verify: core-cli ===\n'
         'Status: ${ok ? "HEALTHY" : "UNHEALTHY"}\n'
         'Commands: ${coreCliExecutables.keys.join(", ")}',
+        isError: !ok,
+      );
+    }
+    if (name == openSshName || name == sshName) {
+      final ok = await openSshInstalled();
+      return RuntimeBinaryPackageResult(
+        '=== Runtime Package Verify: openssh ===\n'
+        'Status: ${ok ? "HEALTHY" : "UNHEALTHY"}\n'
+        'Commands: ${openSshExecutables.keys.join(", ")}',
         isError: !ok,
       );
     }

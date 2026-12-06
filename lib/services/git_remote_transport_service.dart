@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:termode/services/git_credential_service.dart';
 import 'package:termode/services/native_command_service.dart';
 import 'package:termode/services/runtime_binary_package_service.dart';
+import 'package:termode/services/runtime_bootstrap_service.dart';
 import 'package:termode/services/terminal_session_service.dart';
 
 /// Represents the result of a remote Git operation.
@@ -68,8 +69,106 @@ class GitRemoteRefAdvertisement {
   });
 }
 
-/// Service implementing authentic Smart-HTTP remote Git operations (clone, fetch, pull, push)
-/// and coordinating with Termode's native Git ELF engine (index-pack, checkout, pack-objects).
+/// Parsed SSH Git remote target supporting both SCP-style
+/// (`git@github.com:owner/repo.git`) and URL-style (`ssh://user@host:22/repo.git`).
+class GitSshRemoteTarget {
+  final String rawUrl;
+  final String? user;
+  final String host;
+  final int? port;
+  final String repoPath;
+
+  const GitSshRemoteTarget({
+    required this.rawUrl,
+    this.user,
+    required this.host,
+    this.port,
+    required this.repoPath,
+  });
+
+  String get destination =>
+      (user != null && user!.isNotEmpty) ? '$user@$host' : host;
+
+  static final RegExp _scpPattern = RegExp(
+    r'^(?:([A-Za-z0-9._-]+)@)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):(.+)$',
+  );
+
+  static GitSshRemoteTarget? tryParse(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return null;
+
+    if (trimmed.contains('://')) {
+      final uri = Uri.tryParse(trimmed);
+      if (uri == null || uri.scheme != 'ssh' || uri.host.isEmpty) {
+        return null;
+      }
+      final rawPath = uri.path;
+      if (rawPath.isEmpty || rawPath == '/') return null;
+      final repoPath =
+          rawPath.startsWith('/~') ? rawPath.substring(1) : rawPath;
+      String? user;
+      if (uri.userInfo.isNotEmpty) {
+        final colonIdx = uri.userInfo.indexOf(':');
+        final parsedUser =
+            colonIdx == -1 ? uri.userInfo : uri.userInfo.substring(0, colonIdx);
+        if (parsedUser.isNotEmpty) user = parsedUser;
+      }
+      return GitSshRemoteTarget(
+        rawUrl: trimmed,
+        user: user,
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+        repoPath: repoPath,
+      );
+    }
+
+    // Reject Windows drive paths such as C:\repo or C:/repo.
+    if (RegExp(r'^[A-Za-z]:[/\\]').hasMatch(trimmed)) {
+      return null;
+    }
+
+    final match = _scpPattern.firstMatch(trimmed);
+    if (match == null) return null;
+
+    final user = match.group(1);
+    var host = match.group(2)!;
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    final repoPath = match.group(3)!;
+    if (host.isEmpty || repoPath.isEmpty || repoPath.startsWith('//')) {
+      return null;
+    }
+
+    return GitSshRemoteTarget(
+      rawUrl: trimmed,
+      user: (user != null && user.isNotEmpty) ? user : null,
+      host: host,
+      repoPath: repoPath,
+    );
+  }
+}
+
+/// Interactive process abstraction for SSH stdio transport.
+class SshInteractiveProcess {
+  final Stream<List<int>> stdout;
+  final Stream<List<int>> stderr;
+  final void Function(List<int> data) writeStdin;
+  final Future<void> Function() closeStdin;
+  final Future<int> exitCode;
+
+  const SshInteractiveProcess({
+    required this.stdout,
+    required this.stderr,
+    required this.writeStdin,
+    required this.closeStdin,
+    required this.exitCode,
+  });
+}
+
+/// Service implementing authentic Smart-HTTP and OpenSSH (`git@` / `ssh://`)
+/// remote Git operations (clone, fetch, pull, push) and coordinating with
+/// Termode's native Git ELF engine (index-pack, checkout, pack-objects).
 class GitRemoteTransportService {
   static final GitRemoteTransportService _instance = GitRemoteTransportService._internal();
   factory GitRemoteTransportService() => _instance;
@@ -79,6 +178,11 @@ class GitRemoteTransportService {
 
   // Test overrides
   static HttpClient Function()? httpClientFactoryForTesting;
+  static Future<SshInteractiveProcess> Function(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  )? sshProcessLauncherForTesting;
   static Future<NativeCommandResult> Function(List<String> args, {String? workingDirectory})? gitExecutorForTesting;
   static Future<NativeCommandResult> Function(
     List<String> args, {
@@ -126,8 +230,62 @@ class GitRemoteTransportService {
     return client;
   }
 
-  /// Discovers remote references from `info/refs?service=git-upload-pack` or `git-receive-pack`.
+  /// Discovers remote references from an HTTPS or SSH Git remote.
   Future<GitRemoteRefAdvertisement> discoverRefs(
+    Uri repoUrl, {
+    String? username,
+    String? token,
+    String service = 'git-upload-pack',
+  }) async {
+    final raw = repoUrl.toString();
+    final sshTarget = GitSshRemoteTarget.tryParse(raw);
+    if (sshTarget != null) {
+      return _discoverRefsViaSsh(sshTarget, service: service);
+    }
+    return _discoverRefsViaHttp(
+      repoUrl,
+      username: username,
+      token: token,
+      service: service,
+    );
+  }
+
+  /// Discovers remote references from either `https://`, `ssh://`, or SCP `git@...` string.
+  Future<GitRemoteRefAdvertisement> discoverRefsForRemote(
+    String remoteUrl, {
+    String? username,
+    String? token,
+    String service = 'git-upload-pack',
+  }) async {
+    final sshTarget = GitSshRemoteTarget.tryParse(remoteUrl);
+    if (sshTarget != null) {
+      return _discoverRefsViaSsh(sshTarget, service: service);
+    }
+    return _discoverRefsViaHttp(
+      Uri.parse(remoteUrl),
+      username: username,
+      token: token,
+      service: service,
+    );
+  }
+
+  Future<GitRemoteRefAdvertisement> _discoverRefsViaSsh(
+    GitSshRemoteTarget target, {
+    String service = 'git-upload-pack',
+  }) async {
+    late GitRemoteRefAdvertisement parsedRefs;
+    await _runSshGitSession(
+      target: target,
+      service: service,
+      onPhase1: (refAdvBytes) async {
+        parsedRefs = _parseRefAdvertisement(refAdvBytes);
+        return null;
+      },
+    );
+    return parsedRefs;
+  }
+
+  Future<GitRemoteRefAdvertisement> _discoverRefsViaHttp(
     Uri repoUrl, {
     String? username,
     String? token,
@@ -172,7 +330,7 @@ class GitRemoteTransportService {
     }
   }
 
-  /// Clones a remote repository over HTTPS.
+  /// Clones a remote repository over Smart-HTTP (`http://`/`https://`) or OpenSSH (`git@...` / `ssh://`).
   Future<GitRemoteResult> clone(
     String url, {
     String? targetDirectory,
@@ -182,9 +340,13 @@ class GitRemoteTransportService {
     String? token,
     void Function(String message)? onProgress,
   }) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https'))) {
-      return GitRemoteResult.failure('Invalid Git repository URL: $url (must be http:// or https://)');
+    final sshTarget = GitSshRemoteTarget.tryParse(url);
+    final uri = sshTarget == null ? Uri.tryParse(url) : null;
+    if (sshTarget == null &&
+        (uri == null || (!uri.isScheme('http') && !uri.isScheme('https')))) {
+      return GitRemoteResult.failure(
+        'Invalid Git repository URL: $url (must be http://, https://, ssh://, or user@host:repo.git)',
+      );
     }
 
     onProgress?.call('Connecting to $url...');
@@ -197,14 +359,12 @@ class GitRemoteTransportService {
     if (targetDirectory != null && targetDirectory.trim().isNotEmpty) {
       resolvedTargetName = targetDirectory.trim();
     } else {
-      // Derive from URL: https://github.com/user/repo.git -> repo
-      var seg = uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? 'repo';
-      if (seg.endsWith('.git')) seg = seg.substring(0, seg.length - 4);
-      resolvedTargetName = seg;
+      resolvedTargetName = deriveRepoName(url);
     }
 
     final targetDir = Directory(
-      resolvedTargetName.startsWith('/')
+      Directory(resolvedTargetName).isAbsolute ||
+              resolvedTargetName.startsWith('/')
           ? resolvedTargetName
           : '$cwd/$resolvedTargetName',
     );
@@ -218,20 +378,68 @@ class GitRemoteTransportService {
     await targetDir.create(recursive: true);
 
     try {
-      // 2. Discover remote references
+      // 2 & 4. Discover refs & fetch packfile (single SSH session or HTTP pair)
       onProgress?.call('Discovering remote references...');
-      final refs = await discoverRefs(uri, username: username, token: token);
+      late final GitRemoteRefAdvertisement refs;
+      late final String targetBranch;
+      late final String headSha;
+      late final List<int> packBytes;
 
-      if (refs.branches.isEmpty) {
-        return GitRemoteResult.failure('warning: You appear to have cloned an empty repository.');
+      if (sshTarget != null) {
+        String? selectedBranch;
+        String? selectedSha;
+        final sshRes = await _fetchRefsAndPackViaSsh(
+          sshTarget,
+          selectWant: (discovered) {
+            refs = discovered;
+            if (discovered.branches.isEmpty) {
+              return null;
+            }
+            selectedBranch = branch ?? discovered.defaultBranch ?? 'main';
+            selectedSha = discovered.branches[selectedBranch] ??
+                discovered.branches['master'] ??
+                discovered.defaultHeadSha ??
+                discovered.branches.values.first;
+            onProgress?.call('Fetching objects from remote (SSH)...');
+            return selectedSha;
+          },
+          onProgress: onProgress,
+        );
+        if (refs.branches.isEmpty) {
+          return GitRemoteResult.failure(
+            'warning: You appear to have cloned an empty repository.',
+          );
+        }
+        targetBranch = selectedBranch!;
+        headSha = selectedSha!;
+        packBytes = sshRes;
+      } else {
+        refs = await _discoverRefsViaHttp(
+          uri!,
+          username: username,
+          token: token,
+        );
+        if (refs.branches.isEmpty) {
+          return GitRemoteResult.failure(
+            'warning: You appear to have cloned an empty repository.',
+          );
+        }
+
+        targetBranch = branch ?? refs.defaultBranch ?? 'main';
+        headSha = refs.branches[targetBranch] ??
+            refs.branches['master'] ??
+            refs.defaultHeadSha ??
+            refs.branches.values.first;
+
+        onProgress?.call('Fetching objects from remote (Smart-HTTP)...');
+        packBytes = await _fetchPackfile(
+          uri,
+          headSha,
+          username: username,
+          token: token,
+          onProgress: onProgress,
+        );
       }
-
-      // Determine target branch and commit SHA
-      final targetBranch = branch ?? refs.defaultBranch ?? 'main';
-      final headSha = refs.branches[targetBranch] ??
-          refs.branches['master'] ??
-          refs.defaultHeadSha ??
-          refs.branches.values.first;
 
       // 3. Initialize local .git structure using native git init
       onProgress?.call('Initializing local repository...');
@@ -240,16 +448,6 @@ class GitRemoteTransportService {
         // Fallback for older git syntax
         await _runNativeGit(['init'], workingDirectory: targetDir.path);
       }
-
-      // 4. Request Smart-HTTP upload-pack with headSha
-      onProgress?.call('Fetching objects from remote (Smart-HTTP)...');
-      final packBytes = await _fetchPackfile(
-        uri,
-        headSha,
-        username: username,
-        token: token,
-        onProgress: onProgress,
-      );
 
       if (packBytes.isEmpty) {
         return GitRemoteResult.failure('Failed to receive Git packfile from remote server.');
@@ -356,35 +554,86 @@ class GitRemoteTransportService {
       return GitRemoteResult.failure('fatal: \'$remoteName\' does not appear to be a git repository');
     }
 
-    final uri = Uri.parse(remoteUrl);
+    final sshTarget = GitSshRemoteTarget.tryParse(remoteUrl);
+    final uri = sshTarget == null ? Uri.tryParse(remoteUrl) : null;
+    if (sshTarget == null &&
+        (uri == null || (!uri.isScheme('http') && !uri.isScheme('https')))) {
+      return GitRemoteResult.failure('Unsupported remote URL: $remoteUrl');
+    }
+
     onProgress?.call('Fetching from $remoteUrl...');
 
     try {
-      final refs = await discoverRefs(uri, username: username, token: token);
-      final targetBranch = branch ?? refs.defaultBranch ?? 'main';
-      final remoteSha = refs.branches[targetBranch];
+      late final String targetBranch;
+      late final String remoteSha;
+      final localRefDir = '$workDir/.git/refs/remotes/$remoteName';
+      late File localRefFile;
+      List<int> packBytes = [];
+      bool alreadyUpToDate = false;
+      String? missingBranchError;
 
-      if (remoteSha == null) {
-        return GitRemoteResult.failure('fatal: Couldn\'t find remote ref refs/heads/$targetBranch');
-      }
-
-      // Check if local tracking ref already matches
-      final localRefFile = File('$workDir/.git/refs/remotes/$remoteName/$targetBranch');
-      if (await localRefFile.exists()) {
-        final localSha = (await localRefFile.readAsString()).trim();
-        if (localSha == remoteSha) {
-          return GitRemoteResult.successful('Already up to date.');
+      if (sshTarget != null) {
+        packBytes = await _fetchRefsAndPackViaSsh(
+          sshTarget,
+          selectWant: (refs) {
+            targetBranch = branch ?? refs.defaultBranch ?? 'main';
+            final foundSha = refs.branches[targetBranch];
+            if (foundSha == null) {
+              missingBranchError =
+                  'fatal: Couldn\'t find remote ref refs/heads/$targetBranch';
+              return null;
+            }
+            remoteSha = foundSha;
+            localRefFile = File('$localRefDir/$targetBranch');
+            if (localRefFile.existsSync()) {
+              final localSha = localRefFile.readAsStringSync().trim();
+              if (localSha == remoteSha) {
+                alreadyUpToDate = true;
+                return null;
+              }
+            }
+            return remoteSha;
+          },
+          onProgress: onProgress,
+        );
+      } else {
+        final refs = await _discoverRefsViaHttp(
+          uri!,
+          username: username,
+          token: token,
+        );
+        targetBranch = branch ?? refs.defaultBranch ?? 'main';
+        final foundSha = refs.branches[targetBranch];
+        if (foundSha == null) {
+          return GitRemoteResult.failure(
+            'fatal: Couldn\'t find remote ref refs/heads/$targetBranch',
+          );
+        }
+        remoteSha = foundSha;
+        localRefFile = File('$localRefDir/$targetBranch');
+        if (await localRefFile.exists()) {
+          final localSha = (await localRefFile.readAsString()).trim();
+          if (localSha == remoteSha) {
+            alreadyUpToDate = true;
+          }
+        }
+        if (!alreadyUpToDate) {
+          packBytes = await _fetchPackfile(
+            uri,
+            remoteSha,
+            username: username,
+            token: token,
+            onProgress: onProgress,
+          );
         }
       }
 
-      // Download delta pack
-      final packBytes = await _fetchPackfile(
-        uri,
-        remoteSha,
-        username: username,
-        token: token,
-        onProgress: onProgress,
-      );
+      if (missingBranchError != null) {
+        return GitRemoteResult.failure(missingBranchError!);
+      }
+      if (alreadyUpToDate) {
+        return GitRemoteResult.successful('Already up to date.');
+      }
 
       final indexRes = await _indexPackfile(
         packBytes,
@@ -449,7 +698,7 @@ class GitRemoteTransportService {
     }
   }
 
-  /// Pushes local commits to a remote repository over Smart-HTTP.
+  /// Pushes local commits to a remote repository over Smart-HTTP or OpenSSH.
   Future<GitRemoteResult> push(
     String remoteName, {
     String? branch,
@@ -465,23 +714,17 @@ class GitRemoteTransportService {
       return GitRemoteResult.failure('fatal: No configured remote \'$remoteName\' found in .git/config');
     }
 
-    final uri = Uri.parse(remoteUrl);
-    final targetBranch = branch ?? await _getCurrentBranch(workDir) ?? 'main';
+    final sshTarget = GitSshRemoteTarget.tryParse(remoteUrl);
+    final uri = sshTarget == null ? Uri.tryParse(remoteUrl) : null;
+    if (sshTarget == null &&
+        (uri == null || (!uri.isScheme('http') && !uri.isScheme('https')))) {
+      return GitRemoteResult.failure('Unsupported remote URL: $remoteUrl');
+    }
 
+    final targetBranch = branch ?? await _getCurrentBranch(workDir) ?? 'main';
     onProgress?.call('Preparing push to $remoteUrl ($targetBranch)...');
 
     try {
-      // 1. Discover refs for git-receive-pack
-      final refs = await discoverRefs(
-        uri,
-        username: username,
-        token: token,
-        service: 'git-receive-pack',
-      );
-
-      final oldSha = refs.branches[targetBranch] ?? '0000000000000000000000000000000000000000';
-
-      // Resolve local commit SHA
       final localShaRes = await _runNativeGit(['rev-parse', targetBranch], workingDirectory: workDir);
       final localSha = localShaRes.exitCode == 0 && localShaRes.stdout.trim().isNotEmpty
           ? localShaRes.stdout.trim()
@@ -491,42 +734,39 @@ class GitRemoteTransportService {
         return GitRemoteResult.failure('fatal: Local branch \'$targetBranch\' has no commits to push.');
       }
 
+      if (sshTarget != null) {
+        return await _pushViaSsh(
+          sshTarget,
+          remoteName: remoteName,
+          remoteUrl: remoteUrl,
+          targetBranch: targetBranch,
+          localSha: localSha,
+          workDir: workDir,
+          onProgress: onProgress,
+        );
+      }
+
+      // 1. Discover refs for git-receive-pack over Smart-HTTP
+      final refs = await _discoverRefsViaHttp(
+        uri!,
+        username: username,
+        token: token,
+        service: 'git-receive-pack',
+      );
+
+      final oldSha = refs.branches[targetBranch] ?? '0000000000000000000000000000000000000000';
       if (oldSha == localSha) {
         return GitRemoteResult.successful('Everything up-to-date');
       }
 
       // 2. Determine objects to send and generate packfile
-      final revListArgs = <String>['rev-list', '--objects'];
-      if (oldSha == '0000000000000000000000000000000000000000') {
-        revListArgs.add(localSha);
-      } else {
-        revListArgs.addAll([localSha, '^$oldSha']);
-      }
-
-      final revListRes = await _runNativeGit(revListArgs, workingDirectory: workDir);
-      final objectShas = revListRes.stdout
-          .split('\n')
-          .map((l) => l.trim().split(' ').first)
-          .where((sha) => RegExp(r'^[a-fA-F0-9]{40}$').hasMatch(sha))
-          .toSet()
-          .toList();
-
-      List<int> packBytes = [];
-      if (objectShas.isNotEmpty) {
-        onProgress?.call('Generating packfile for ${objectShas.length} objects...');
-        final packRes = await _runNativeGit(
-          ['pack-objects', '--stdout'],
-          workingDirectory: workDir,
-          stdin: '${objectShas.join('\n')}\n',
-          binaryOutput: true,
-        );
-
-        if (packRes.stdoutBytes != null && packRes.stdoutBytes!.isNotEmpty) {
-          packBytes = packRes.stdoutBytes!;
-        } else if (packRes.stdout.isNotEmpty) {
-          packBytes = utf8.encode(packRes.stdout);
-        }
-      }
+      final prepared = await _buildPushPackPayload(
+        workDir: workDir,
+        oldSha: oldSha,
+        localSha: localSha,
+        targetBranch: targetBranch,
+        onProgress: onProgress,
+      );
 
       // 3. Send Smart-HTTP receive-pack POST request
       onProgress?.call('Transmitting objects to remote server...');
@@ -547,19 +787,7 @@ class GitRemoteTransportService {
           req.headers.set('Authorization', 'Basic $creds');
         }
 
-        // Build command line: <old_sha> <new_sha> refs/heads/<branch>\0report-status\n
-        final cmdStr = '$oldSha $localSha refs/heads/$targetBranch\x00report-status\n';
-        final cmdBytes = utf8.encode(encodePktLine(cmdStr));
-        final flushBytes = utf8.encode('0000');
-
-        final payloadBuilder = BytesBuilder();
-        payloadBuilder.add(cmdBytes);
-        payloadBuilder.add(flushBytes);
-        if (packBytes.isNotEmpty) {
-          payloadBuilder.add(packBytes);
-        }
-
-        req.add(payloadBuilder.toBytes());
+        req.add(prepared.payloadBytes);
 
         final resp = await req.close();
         if (resp.statusCode == 401 || resp.statusCode == 403) {
@@ -572,73 +800,17 @@ class GitRemoteTransportService {
         }
 
         final respBytes = await resp.fold<List<int>>([], (acc, c) => acc..addAll(c));
-        final pktLines = decodePktLines(respBytes);
-        final respStr = utf8.decode(respBytes, allowMalformed: true);
-
-        bool unpackOk = false;
-        bool refOk = false;
-        String? rejectReason;
-
-        for (final line in pktLines) {
-          final trimmed = line.trim();
-          if (trimmed == 'unpack ok') {
-            unpackOk = true;
-          } else if (trimmed.startsWith('unpack ')) {
-            rejectReason = trimmed;
-          } else if (trimmed == 'ok refs/heads/$targetBranch') {
-            refOk = true;
-          } else if (trimmed.startsWith('ng refs/heads/$targetBranch')) {
-            rejectReason = trimmed.substring('ng refs/heads/$targetBranch'.length).trim();
-          }
-        }
-
-        if (respStr.contains('ng refs/heads/$targetBranch') || respStr.contains('ng ')) {
-          final ngMatch = RegExp(r'ng refs/heads/[^\s]+\s*(.*)').firstMatch(respStr);
-          rejectReason = ngMatch?.group(1)?.trim() ?? 'rejected by remote';
-        }
-
-        if (rejectReason != null && rejectReason.isNotEmpty) {
-          return GitRemoteResult.failure('fatal: Remote rejected push: $rejectReason');
-        }
-
-        if (!unpackOk && respStr.contains('unpack ok')) {
-          unpackOk = true;
-        }
-        if (!refOk && (respStr.contains('ok refs/heads/$targetBranch') || unpackOk)) {
-          refOk = true;
-        }
-
-        if (rejectReason != null && rejectReason.isNotEmpty) {
-          return GitRemoteResult.failure('fatal: Remote rejected push: $rejectReason');
-        }
-
-        if (!unpackOk && !refOk && !respStr.contains('unpack ok')) {
-          return GitRemoteResult.failure(
-            'fatal: Push failed:\n$respStr',
-          );
-        }
-
-        // Update local remote tracking ref
-        final trackingRef = File('$workDir/.git/refs/remotes/$remoteName/$targetBranch');
-        await trackingRef.parent.create(recursive: true);
-        await trackingRef.writeAsString('$localSha\n', flush: true);
-
-        onProgress?.call('Push succeeded.');
-        final oldDisplay = oldSha == '0000000000000000000000000000000000000000'
-            ? '[new branch]'
-            : '${oldSha.substring(0, 7)}..${localSha.substring(0, 7)}';
-        return GitRemoteResult.successful(
-          'To $remoteUrl\n'
-          '   $oldDisplay  $targetBranch -> $targetBranch\n'
-          'Remote status: unpack ok.',
-          metadata: {
-            'remote': remoteName,
-            'branch': targetBranch,
-            'oldSha': oldSha,
-            'newSha': localSha,
-            'objects': objectShas.length,
-            'bytes': packBytes.length,
-          },
+        return await _finalizePushResponse(
+          respBytes: respBytes,
+          workDir: workDir,
+          remoteName: remoteName,
+          remoteUrl: remoteUrl,
+          targetBranch: targetBranch,
+          oldSha: oldSha,
+          localSha: localSha,
+          objectCount: prepared.objectCount,
+          packByteCount: prepared.packBytes.length,
+          onProgress: onProgress,
         );
       } finally {
         client.close();
@@ -646,6 +818,459 @@ class GitRemoteTransportService {
     } catch (e) {
       return GitRemoteResult.failure('git push failed: $e');
     }
+  }
+
+  Future<GitRemoteResult> _pushViaSsh(
+    GitSshRemoteTarget sshTarget, {
+    required String remoteName,
+    required String remoteUrl,
+    required String targetBranch,
+    required String localSha,
+    required String workDir,
+    void Function(String message)? onProgress,
+  }) async {
+    late String oldSha;
+    int objectCount = 0;
+    int packByteCount = 0;
+    bool alreadyUpToDate = false;
+
+    final respBytes = await _runSshGitSession(
+      target: sshTarget,
+      service: 'git-receive-pack',
+      onPhase1: (refAdvBytes) async {
+        final refs = _parseRefAdvertisement(refAdvBytes);
+        oldSha = refs.branches[targetBranch] ?? '0000000000000000000000000000000000000000';
+        if (oldSha == localSha) {
+          alreadyUpToDate = true;
+          return null;
+        }
+        final prepared = await _buildPushPackPayload(
+          workDir: workDir,
+          oldSha: oldSha,
+          localSha: localSha,
+          targetBranch: targetBranch,
+          onProgress: onProgress,
+        );
+        objectCount = prepared.objectCount;
+        packByteCount = prepared.packBytes.length;
+        onProgress?.call('Transmitting objects to remote server (SSH)...');
+        return prepared.payloadBytes;
+      },
+    );
+
+    if (alreadyUpToDate) {
+      return GitRemoteResult.successful('Everything up-to-date');
+    }
+
+    return _finalizePushResponse(
+      respBytes: respBytes,
+      workDir: workDir,
+      remoteName: remoteName,
+      remoteUrl: remoteUrl,
+      targetBranch: targetBranch,
+      oldSha: oldSha,
+      localSha: localSha,
+      objectCount: objectCount,
+      packByteCount: packByteCount,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<({List<int> packBytes, List<int> payloadBytes, int objectCount})>
+  _buildPushPackPayload({
+    required String workDir,
+    required String oldSha,
+    required String localSha,
+    required String targetBranch,
+    void Function(String message)? onProgress,
+  }) async {
+    final revListArgs = <String>['rev-list', '--objects'];
+    if (oldSha == '0000000000000000000000000000000000000000') {
+      revListArgs.add(localSha);
+    } else {
+      revListArgs.addAll([localSha, '^$oldSha']);
+    }
+
+    final revListRes = await _runNativeGit(revListArgs, workingDirectory: workDir);
+    final objectShas = revListRes.stdout
+        .split('\n')
+        .map((l) => l.trim().split(' ').first)
+        .where((sha) => RegExp(r'^[a-fA-F0-9]{40}$').hasMatch(sha))
+        .toSet()
+        .toList();
+
+    List<int> packBytes = [];
+    if (objectShas.isNotEmpty) {
+      onProgress?.call('Generating packfile for ${objectShas.length} objects...');
+      final packRes = await _runNativeGit(
+        ['pack-objects', '--stdout'],
+        workingDirectory: workDir,
+        stdin: '${objectShas.join('\n')}\n',
+        binaryOutput: true,
+      );
+
+      if (packRes.stdoutBytes != null && packRes.stdoutBytes!.isNotEmpty) {
+        packBytes = packRes.stdoutBytes!;
+      } else if (packRes.stdout.isNotEmpty) {
+        packBytes = utf8.encode(packRes.stdout);
+      }
+    }
+
+    final cmdStr = '$oldSha $localSha refs/heads/$targetBranch\x00report-status\n';
+    final payloadBuilder = BytesBuilder();
+    payloadBuilder.add(utf8.encode(encodePktLine(cmdStr)));
+    payloadBuilder.add(utf8.encode('0000'));
+    if (packBytes.isNotEmpty) {
+      payloadBuilder.add(packBytes);
+    }
+
+    return (
+      packBytes: packBytes,
+      payloadBytes: payloadBuilder.toBytes(),
+      objectCount: objectShas.length,
+    );
+  }
+
+  Future<GitRemoteResult> _finalizePushResponse({
+    required List<int> respBytes,
+    required String workDir,
+    required String remoteName,
+    required String remoteUrl,
+    required String targetBranch,
+    required String oldSha,
+    required String localSha,
+    required int objectCount,
+    required int packByteCount,
+    void Function(String message)? onProgress,
+  }) async {
+    final pktLines = decodePktLines(respBytes);
+    final respStr = utf8.decode(respBytes, allowMalformed: true);
+
+    bool unpackOk = false;
+    bool refOk = false;
+    String? rejectReason;
+
+    for (final line in pktLines) {
+      final trimmed = line.trim();
+      if (trimmed == 'unpack ok') {
+        unpackOk = true;
+      } else if (trimmed.startsWith('unpack ')) {
+        rejectReason = trimmed;
+      } else if (trimmed == 'ok refs/heads/$targetBranch') {
+        refOk = true;
+      } else if (trimmed.startsWith('ng refs/heads/$targetBranch')) {
+        rejectReason = trimmed.substring('ng refs/heads/$targetBranch'.length).trim();
+      }
+    }
+
+    if (respStr.contains('ng refs/heads/$targetBranch') || respStr.contains('ng ')) {
+      final ngMatch = RegExp(r'ng refs/heads/[^\s]+\s*(.*)').firstMatch(respStr);
+      rejectReason = ngMatch?.group(1)?.trim() ?? 'rejected by remote';
+    }
+
+    if (rejectReason != null && rejectReason.isNotEmpty) {
+      return GitRemoteResult.failure('fatal: Remote rejected push: $rejectReason');
+    }
+
+    if (!unpackOk && respStr.contains('unpack ok')) {
+      unpackOk = true;
+    }
+    if (!refOk && (respStr.contains('ok refs/heads/$targetBranch') || unpackOk)) {
+      refOk = true;
+    }
+
+    if (!unpackOk && !refOk && !respStr.contains('unpack ok')) {
+      return GitRemoteResult.failure('fatal: Push failed:\n$respStr');
+    }
+
+    final trackingRef = File('$workDir/.git/refs/remotes/$remoteName/$targetBranch');
+    await trackingRef.parent.create(recursive: true);
+    await trackingRef.writeAsString('$localSha\n', flush: true);
+
+    onProgress?.call('Push succeeded.');
+    final oldDisplay = oldSha == '0000000000000000000000000000000000000000'
+        ? '[new branch]'
+        : '${oldSha.substring(0, 7)}..${localSha.substring(0, 7)}';
+    return GitRemoteResult.successful(
+      'To $remoteUrl\n'
+      '   $oldDisplay  $targetBranch -> $targetBranch\n'
+      'Remote status: unpack ok.',
+      metadata: {
+        'remote': remoteName,
+        'branch': targetBranch,
+        'oldSha': oldSha,
+        'newSha': localSha,
+        'objects': objectCount,
+        'bytes': packByteCount,
+      },
+    );
+  }
+
+  /// Fetches ref advertisement + packfile over a single SSH `git-upload-pack` session.
+  Future<List<int>> _fetchRefsAndPackViaSsh(
+    GitSshRemoteTarget target, {
+    required String? Function(GitRemoteRefAdvertisement refs) selectWant,
+    void Function(String message)? onProgress,
+  }) async {
+    String? wantedSha;
+    final rawStream = await _runSshGitSession(
+      target: target,
+      service: 'git-upload-pack',
+      onPhase1: (refAdvBytes) async {
+        final refs = _parseRefAdvertisement(refAdvBytes);
+        wantedSha = selectWant(refs);
+        if (wantedSha == null) return null;
+
+        final bodyBuf = BytesBuilder();
+        final wantLine =
+            'want $wantedSha multi_ack_detailed side-band-64k ofs-delta\n';
+        bodyBuf.add(utf8.encode(encodePktLine(wantLine)));
+        bodyBuf.add(utf8.encode('0000'));
+        bodyBuf.add(utf8.encode(encodePktLine('done\n')));
+        return bodyBuf.toBytes();
+      },
+    );
+
+    if (wantedSha == null || rawStream.isEmpty) {
+      return [];
+    }
+    return _demultiplexSideBand(rawStream, onProgress: onProgress);
+  }
+
+  static String _escapePosixSingleQuotes(String input) =>
+      input.replaceAll("'", "'\\''");
+
+  static bool _isAsciiHex4(List<int> buf, int offset) {
+    for (int i = 0; i < 4; i++) {
+      final c = buf[offset + i];
+      final isDigit = c >= 48 && c <= 57;
+      final isLower = c >= 97 && c <= 102;
+      final isUpper = c >= 65 && c <= 70;
+      if (!isDigit && !isLower && !isUpper) return false;
+    }
+    return true;
+  }
+
+  Future<({String executable, List<String> args, Map<String, String> env})>
+  _prepareSshInvocation(GitSshRemoteTarget target, String service) async {
+    var sshExecutable = 'ssh';
+    var nativeLibDir = '';
+    if (sshProcessLauncherForTesting == null && Platform.isAndroid) {
+      final execPaths = await NativeCommandService().getExecutablePaths();
+      final candidate = execPaths?['sshExecutable']?.toString() ?? '';
+      nativeLibDir = execPaths?['nativeLibraryDir']?.toString() ?? '';
+      if (candidate.isNotEmpty) {
+        sshExecutable = candidate;
+      }
+    }
+
+    String homeDir = '';
+    String usrDir = '';
+    String binDir = '';
+    try {
+      final bootstrap = RuntimeBootstrapService();
+      final paths = await bootstrap.getPaths();
+      homeDir = paths['home'] ?? '';
+      usrDir = paths['usr'] ?? '';
+      binDir = paths['bin'] ?? '';
+      if (homeDir.isNotEmpty && !Directory(homeDir).existsSync()) {
+        await bootstrap.init();
+      }
+    } catch (_) {}
+
+    final args = <String>[
+      '-T',
+      '-o',
+      'BatchMode=yes',
+      '-o',
+      'StrictHostKeyChecking=accept-new',
+    ];
+    if (homeDir.isNotEmpty) {
+      final termodeConfig =
+          usrDir.isNotEmpty ? File('$usrDir/etc/ssh/termode_ssh_config') : null;
+      final userConfig = File('$homeDir/.ssh/config');
+      if (termodeConfig != null && termodeConfig.existsSync()) {
+        args.addAll(['-F', termodeConfig.path]);
+      } else if (userConfig.existsSync()) {
+        args.addAll(['-F', userConfig.path]);
+      } else if (usrDir.isNotEmpty &&
+          File('$usrDir/etc/ssh/ssh_config').existsSync()) {
+        args.addAll(['-F', '$usrDir/etc/ssh/ssh_config']);
+      }
+      args.addAll(['-o', 'UserKnownHostsFile=$homeDir/.ssh/known_hosts']);
+      for (final keyName in const ['id_ed25519', 'id_ecdsa', 'id_rsa']) {
+        final keyFile = File('$homeDir/.ssh/$keyName');
+        if (keyFile.existsSync()) {
+          args.addAll(['-o', 'IdentityFile=${keyFile.path}']);
+        }
+      }
+    }
+    if (target.port != null) {
+      args.addAll(['-p', '${target.port}']);
+    }
+    args.add('--');
+    args.add(target.destination);
+    args.add("$service '${_escapePosixSingleQuotes(target.repoPath)}'");
+
+    final env = <String, String>{
+      'OPENSSL_CONF': '/dev/null',
+      'TERM': 'xterm-256color',
+      if (homeDir.isNotEmpty) 'HOME': homeDir,
+      if (usrDir.isNotEmpty) 'TMPDIR': '$usrDir/tmp',
+      if (binDir.isNotEmpty) 'PATH': '$binDir:/system/bin:/system/xbin',
+      if (usrDir.isNotEmpty || nativeLibDir.isNotEmpty)
+        'LD_LIBRARY_PATH': [
+          if (usrDir.isNotEmpty) '$usrDir/lib',
+          if (nativeLibDir.isNotEmpty) nativeLibDir,
+        ].join(':'),
+    };
+
+    return (executable: sshExecutable, args: args, env: env);
+  }
+
+  static Future<SshInteractiveProcess> _defaultSshProcessLauncher(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  ) async {
+    final proc = await Process.start(
+      executable,
+      arguments,
+      environment: environment,
+    );
+    return SshInteractiveProcess(
+      stdout: proc.stdout,
+      stderr: proc.stderr,
+      writeStdin: proc.stdin.add,
+      closeStdin: () async {
+        try {
+          await proc.stdin.flush();
+        } catch (_) {}
+        try {
+          await proc.stdin.close();
+        } catch (_) {}
+      },
+      exitCode: proc.exitCode,
+    );
+  }
+
+  /// Runs an interactive SSH Git smart protocol session (`git-upload-pack` or `git-receive-pack`).
+  Future<List<int>> _runSshGitSession({
+    required GitSshRemoteTarget target,
+    required String service,
+    required Future<List<int>?> Function(List<int> refAdvertisementBytes)
+    onPhase1,
+  }) async {
+    final inv = await _prepareSshInvocation(target, service);
+    final launcher = sshProcessLauncherForTesting ?? _defaultSshProcessLauncher;
+    final proc = await launcher(inv.executable, inv.args, inv.env);
+
+    final stderrChunks = <int>[];
+    final stderrDone = Completer<void>();
+    proc.stderr.listen(
+      stderrChunks.addAll,
+      onDone: () {
+        if (!stderrDone.isCompleted) stderrDone.complete();
+      },
+      onError: (_) {
+        if (!stderrDone.isCompleted) stderrDone.complete();
+      },
+    );
+
+    final stdoutBuf = <int>[];
+    int scanOffset = 0;
+    int? phase1EndOffset;
+    bool phase1Ready = false;
+    bool nonPktStream = false;
+    final phase1Completer = Completer<void>();
+    final stdoutDone = Completer<void>();
+
+    void scanPhase1() {
+      while (!phase1Ready && scanOffset + 4 <= stdoutBuf.length) {
+        if (!_isAsciiHex4(stdoutBuf, scanOffset)) {
+          nonPktStream = true;
+          phase1Ready = true;
+          if (!phase1Completer.isCompleted) phase1Completer.complete();
+          return;
+        }
+        final hex = ascii.decode(stdoutBuf.sublist(scanOffset, scanOffset + 4));
+        final len = int.parse(hex, radix: 16);
+        if (len == 0) {
+          phase1EndOffset = scanOffset + 4;
+          phase1Ready = true;
+          if (!phase1Completer.isCompleted) phase1Completer.complete();
+          return;
+        }
+        if (len < 4) {
+          nonPktStream = true;
+          phase1Ready = true;
+          if (!phase1Completer.isCompleted) phase1Completer.complete();
+          return;
+        }
+        if (scanOffset + len > stdoutBuf.length) {
+          return; // Wait for remainder of this pkt-line
+        }
+        scanOffset += len;
+      }
+    }
+
+    proc.stdout.listen(
+      (chunk) {
+        stdoutBuf.addAll(chunk);
+        scanPhase1();
+      },
+      onDone: () {
+        if (!phase1Completer.isCompleted) phase1Completer.complete();
+        if (!stdoutDone.isCompleted) stdoutDone.complete();
+      },
+      onError: (Object err) {
+        if (!phase1Completer.isCompleted) phase1Completer.completeError(err);
+        if (!stdoutDone.isCompleted) stdoutDone.complete();
+      },
+    );
+
+    await phase1Completer.future;
+
+    if (nonPktStream || phase1EndOffset == null) {
+      await proc.closeStdin();
+      await stdoutDone.future;
+      await stderrDone.future;
+      final code = await proc.exitCode;
+      final stderrText = utf8.decode(stderrChunks, allowMalformed: true).trim();
+      final stdoutText = utf8.decode(stdoutBuf, allowMalformed: true).trim();
+      final detail = stderrText.isNotEmpty
+          ? stderrText
+          : (stdoutText.isNotEmpty ? stdoutText : 'exit code $code');
+      throw StateError('SSH Git transport error (${target.destination}): $detail');
+    }
+
+    final refAdvBytes = stdoutBuf.sublist(0, phase1EndOffset!);
+    final phase2Input = await onPhase1(refAdvBytes);
+
+    if (phase2Input == null || phase2Input.isEmpty) {
+      try {
+        proc.writeStdin(utf8.encode('0000'));
+      } catch (_) {}
+      await proc.closeStdin();
+      await stdoutDone.future;
+      await stderrDone.future;
+      await proc.exitCode;
+      return const [];
+    }
+
+    proc.writeStdin(phase2Input);
+    await proc.closeStdin();
+    await stdoutDone.future;
+    await stderrDone.future;
+    final code = await proc.exitCode;
+    final remaining = stdoutBuf.sublist(phase1EndOffset!);
+    if (code != 0 && remaining.isEmpty) {
+      final stderrText = utf8.decode(stderrChunks, allowMalformed: true).trim();
+      throw StateError(
+        'SSH Git transport failed (exit $code): ${stderrText.isEmpty ? "connection closed" : stderrText}',
+      );
+    }
+    return remaining;
   }
 
   /// Smart-HTTP upload-pack request to fetch the packfile for a given commit SHA.
@@ -763,9 +1388,22 @@ class GitRemoteTransportService {
     final packBuffer = BytesBuilder();
     int offset = 0;
 
-    // Smart-HTTP may start with NAK packet e.g. "0008NAK\n"
+    // Smart-HTTP / SSH upload-pack may start with NAK/ACK pkt-lines before either
+    // side-band-64k packets or a raw un-multiplexed PACK stream.
     while (offset + 4 <= rawData.length) {
-      final hexLen = utf8.decode(rawData.sublist(offset, offset + 4));
+      if (rawData[offset] == 0x50 &&
+          rawData[offset + 1] == 0x41 &&
+          rawData[offset + 2] == 0x43 &&
+          rawData[offset + 3] == 0x4B) {
+        packBuffer.add(rawData.sublist(offset));
+        break;
+      }
+
+      if (!_isAsciiHex4(rawData, offset)) {
+        break;
+      }
+
+      final hexLen = ascii.decode(rawData.sublist(offset, offset + 4));
       final pktLen = int.tryParse(hexLen, radix: 16);
 
       if (pktLen == null || pktLen <= 0) {
@@ -992,7 +1630,7 @@ class GitRemoteTransportService {
     return null;
   }
 
-  /// Derives repo name from URL (e.g. https://github.com/foo/bar.git -> bar)
+  /// Derives repo name from URL (e.g. https://github.com/foo/bar.git or git@github.com:foo/bar.git -> bar)
   String deriveRepoName(String url) {
     var clean = url.trim();
     while (clean.endsWith('/')) {
@@ -1002,7 +1640,7 @@ class GitRemoteTransportService {
     while (clean.endsWith('/')) {
       clean = clean.substring(0, clean.length - 1);
     }
-    final segments = clean.split('/');
+    final segments = clean.split(RegExp(r'[/:]')).where((s) => s.isNotEmpty).toList();
     return segments.isNotEmpty ? segments.last : 'repo';
   }
 

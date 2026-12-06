@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`)**.
-Packaged authentic Termux `arm64-v8a` ELF binaries (`bash 5.3.20`, `curl 8.23.0`, `jq 1.8.2`, `ripgrep 16.0.0`, `sqlite3 3.54.1`) in `jniLibs/arm64-v8a/`, self-contained shared libs/terminfo/CA certs in `core-cli.tar.gz`, and wired GNU Bash with OSC 7 prompt sync as the default PTY shell.
-The next milestone is **v0.92 OpenSSH & Git over SSH (`git@` Remotes)**.
+Current milestone: **v0.92 OpenSSH & Git over SSH (`git@` Remotes)**.
+Packaged authentic Termux `arm64-v8a` OpenSSH 10.6p2 binaries (`ssh`, `scp`, `sftp`, `ssh-keygen`, `ssh-keyscan`, `ssh-agent`, `ssh-add`) in `jniLibs/arm64-v8a/`, self-contained transitive libraries + `ssh_config` in `openssh.tar.gz`, wired `GIT_SSH_COMMAND` & `scp`/`sftp -S` wrappers, and added authentic SSH smart protocol (`git-upload-pack` / `git-receive-pack`) for `git@` and `ssh://` remotes.
+The next milestone is **v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -23,14 +23,14 @@ CalypsoIDE as a plug-and-play terminal/runtime engine.
 - **authentic upstream CPython v3.14.6 runtime engine** with full extracted Standard Library (665 modules, sqlite3, ssl, ctypes, readline, asyncio), interactive REPL under REAL PTY, and live `pip` PyPI downloads
 - OSINT CLI verification (Sherlock & Maigret) and Android DX shell wrapper automation
 - visual file explorer drawer, quick-code editor, and in-app dev server live preview / floating web inspector
-- authentic remote Git transports (Smart-HTTP push/pull/fetch, credentials, ANSI diff, and `TermodeEngine.git` bridge)
+- authentic remote Git transports (Smart-HTTP + OpenSSH `git@`/`ssh://` push/pull/fetch/clone, credentials, ANSI diff, and `TermodeEngine.git` bridge)
+- authentic OpenSSH 10.6p2 suite (`ssh`, `scp`, `sftp`, `ssh-keygen`, `ssh-keyscan`, `ssh-agent`, `ssh-add`) on `arm64-v8a`
 - live package registries (`npm` and `pip` remote downloads)
 - multi-session REAL PTY, alternate-screen TUI buffer, raw keystroke mode, ALT chords, live PTY `cwd` sync (`OSC 0/2/7`), and embeddable bridge parity (`TermodeEngine` / `TermodeEmbeddableTerminal`)
 - developer stack presets (node-express, static-web, react-ts)
 
 ## What Termode Does Not Have Yet
 
-- Git over SSH transport execution (Ed25519 key generation exists; SSH remote transport remains planned)
 - compiled Python C-extension / binary wheel builds on-device (no on-device C/C++ compiler toolchain)
 - a full Linux package ecosystem
 - full Termux-replacement status
@@ -100,9 +100,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.88 Live PTY `cwd` Sync, OSC `0/2/7` Support, File Explorer Sync & TUI Keys
 - v0.89 Stabilization, Embeddable Bridge Parity & Metadata Sync
 - v0.90 Terminal UX & TUI Polish
-- v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`: `bash`, `curl`, `jq`, `ripgrep`, `sqlite3`) (current)
-- v0.92 OpenSSH & Git over SSH (`git@` Remotes) (next)
-- v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)
+- v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`: `bash`, `curl`, `jq`, `ripgrep`, `sqlite3`)
+- v0.92 OpenSSH & Git over SSH (`git@` Remotes) (current)
+- v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting) (next)
 - v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)
 - v0.95 Background Execution & Android Foreground Service
 - v0.96 Advanced Git Workflows & Conflict Resolution UI

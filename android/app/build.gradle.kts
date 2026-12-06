@@ -53,6 +53,13 @@ android {
             keepDebugSymbols += "**/libtermode_jq_exec.so"
             keepDebugSymbols += "**/libtermode_rg_exec.so"
             keepDebugSymbols += "**/libtermode_sqlite3_exec.so"
+            keepDebugSymbols += "**/libtermode_ssh_exec.so"
+            keepDebugSymbols += "**/libtermode_scp_exec.so"
+            keepDebugSymbols += "**/libtermode_sftp_exec.so"
+            keepDebugSymbols += "**/libtermode_ssh_keygen_exec.so"
+            keepDebugSymbols += "**/libtermode_ssh_keyscan_exec.so"
+            keepDebugSymbols += "**/libtermode_ssh_agent_exec.so"
+            keepDebugSymbols += "**/libtermode_ssh_add_exec.so"
         }
     }
 }

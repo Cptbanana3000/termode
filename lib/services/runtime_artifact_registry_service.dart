@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'native_command_service.dart';
@@ -123,6 +124,16 @@ class RuntimeArtifactRegistryService {
       'tools/runtime-artifacts/core/arm64-v8a/manifest.json';
   static const String coreProjectArchivePath =
       'tools/runtime-artifacts/core/arm64-v8a/core-cli.tar.gz';
+
+  static const String openSshArtifactsRoot = 'tools/runtime-artifacts/openssh';
+  static const String bundledOpenSshManifestAsset =
+      'tools/runtime-artifacts/openssh/arm64-v8a/manifest.json';
+  static const String bundledOpenSshArchiveAsset =
+      'tools/runtime-artifacts/openssh/arm64-v8a/openssh.tar.gz';
+  static const String openSshProjectManifestPath =
+      'tools/runtime-artifacts/openssh/arm64-v8a/manifest.json';
+  static const String openSshProjectArchivePath =
+      'tools/runtime-artifacts/openssh/arm64-v8a/openssh.tar.gz';
 
   /// Whether v0.64 declares the reviewed Git artifact in Flutter assets.
   bool bundledGitArtifactExists() => true;
@@ -274,30 +285,27 @@ class RuntimeArtifactRegistryService {
   Map<String, dynamic>? readProjectPythonManifest() =>
       _readJsonMap(pythonProjectManifestPath);
 
-  Future<Map<String, dynamic>?> bundledCoreManifest() async {
+  Future<Map<String, dynamic>?> _readBundledOrProjectManifest(
+    String assetPath,
+    String projectPath,
+  ) async {
     try {
-      final decoded = jsonDecode(
-        await rootBundle.loadString(bundledCoreManifestAsset),
-      );
+      final decoded = jsonDecode(await rootBundle.loadString(assetPath));
       return decoded is Map<String, dynamic> ? decoded : null;
     } catch (_) {
-      final fallback = File(coreProjectManifestPath);
-      if (fallback.existsSync()) {
-        try {
-          final decoded = jsonDecode(fallback.readAsStringSync());
-          return decoded is Map<String, dynamic> ? decoded : null;
-        } catch (_) {}
-      }
-      return null;
+      return _readJsonMap(projectPath);
     }
   }
 
-  Future<List<int>?> readBundledCoreArchive() async {
+  Future<List<int>?> _readBundledOrProjectArchive(
+    String assetPath,
+    String projectPath,
+  ) async {
     try {
-      final data = await rootBundle.load(bundledCoreArchiveAsset);
+      final data = await rootBundle.load(assetPath);
       return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
     } catch (_) {
-      final fallback = File(coreProjectArchivePath);
+      final fallback = File(projectPath);
       if (fallback.existsSync()) {
         return fallback.readAsBytesSync();
       }
@@ -305,10 +313,10 @@ class RuntimeArtifactRegistryService {
     }
   }
 
-  Map<String, dynamic>? readProjectCoreManifest() =>
-      _readJsonMap(coreProjectManifestPath);
-
-  List<String> validateCoreManifest(Map<String, dynamic> manifest) {
+  List<String> _validateNativeBundleManifest(
+    Map<String, dynamic> manifest,
+    String expectedName,
+  ) {
     final errors = <String>[];
     final name = manifest['name']?.toString() ?? '';
     final abi = manifest['abi']?.toString() ?? '';
@@ -317,7 +325,7 @@ class RuntimeArtifactRegistryService {
     final archiveBytes = manifest['archive_bytes'];
     final binaries = manifest['binaries'];
 
-    if (name != 'core-cli') errors.add('invalid package name');
+    if (name != expectedName) errors.add('invalid package name');
     if (abi != 'arm64-v8a') errors.add('unsupported ABI');
     if (archive.trim().isEmpty) errors.add('missing archive_name');
     if (archiveSha.length != 64) errors.add('invalid archive_sha256');
@@ -329,6 +337,42 @@ class RuntimeArtifactRegistryService {
     }
     return errors;
   }
+
+  Future<Map<String, dynamic>?> bundledCoreManifest() =>
+      _readBundledOrProjectManifest(
+        bundledCoreManifestAsset,
+        coreProjectManifestPath,
+      );
+
+  Future<List<int>?> readBundledCoreArchive() =>
+      _readBundledOrProjectArchive(
+        bundledCoreArchiveAsset,
+        coreProjectArchivePath,
+      );
+
+  Map<String, dynamic>? readProjectCoreManifest() =>
+      _readJsonMap(coreProjectManifestPath);
+
+  List<String> validateCoreManifest(Map<String, dynamic> manifest) =>
+      _validateNativeBundleManifest(manifest, 'core-cli');
+
+  Future<Map<String, dynamic>?> bundledOpenSshManifest() =>
+      _readBundledOrProjectManifest(
+        bundledOpenSshManifestAsset,
+        openSshProjectManifestPath,
+      );
+
+  Future<List<int>?> readBundledOpenSshArchive() =>
+      _readBundledOrProjectArchive(
+        bundledOpenSshArchiveAsset,
+        openSshProjectArchivePath,
+      );
+
+  Map<String, dynamic>? readProjectOpenSshManifest() =>
+      _readJsonMap(openSshProjectManifestPath);
+
+  List<String> validateOpenSshManifest(Map<String, dynamic> manifest) =>
+      _validateNativeBundleManifest(manifest, 'openssh');
 
   Future<CoreArtifactStatus> coreArtifactStatus() async {
     final abi = await currentAbi();
@@ -381,6 +425,62 @@ class RuntimeArtifactRegistryService {
       status: 'AVAILABLE',
       location: location,
       version: manifest['version']?.toString() ?? 'v0.91',
+      archiveSha256: manifest['archive_sha256']?.toString().toLowerCase(),
+      archiveBytes: manifest['archive_bytes'] as int?,
+    );
+  }
+
+  Future<OpenSshArtifactStatus> openSshArtifactStatus() async {
+    final abi = await currentAbi();
+    Map<String, dynamic>? manifest = await bundledOpenSshManifest();
+    var location = 'bundled';
+    if (manifest == null) {
+      manifest = readProjectOpenSshManifest();
+      location = 'project';
+    }
+    if (manifest == null) {
+      return OpenSshArtifactStatus(
+        available: false,
+        installable: false,
+        abi: abi,
+        source: 'none',
+        reason: 'No openssh artifact manifest found.',
+        status: 'UNAVAILABLE',
+        location: location,
+      );
+    }
+    final errors = validateOpenSshManifest(manifest);
+    if (errors.isNotEmpty) {
+      return OpenSshArtifactStatus(
+        available: true,
+        installable: false,
+        abi: abi,
+        source: manifest['source']?.toString() ?? 'bundled',
+        reason: 'Manifest invalid: ${errors.first}',
+        status: 'INVALID',
+        location: location,
+      );
+    }
+    if (abi != 'arm64-v8a') {
+      return OpenSshArtifactStatus(
+        available: true,
+        installable: false,
+        abi: abi,
+        source: manifest['source']?.toString() ?? 'upstream-termux-bionic',
+        reason: 'OpenSSH bundle targets arm64-v8a (current ABI: $abi).',
+        status: 'INCOMPATIBLE',
+        location: location,
+      );
+    }
+    return OpenSshArtifactStatus(
+      available: true,
+      installable: true,
+      abi: abi,
+      source: manifest['source']?.toString() ?? 'upstream-termux-bionic',
+      reason: 'Valid arm64-v8a openssh manifest and archive found.',
+      status: 'AVAILABLE',
+      location: location,
+      version: manifest['version']?.toString() ?? '10.6p2',
       archiveSha256: manifest['archive_sha256']?.toString().toLowerCase(),
       archiveBytes: manifest['archive_bytes'] as int?,
     );
@@ -985,7 +1085,13 @@ class RuntimeArtifactRegistryService {
     }
   }
 
+  @visibleForTesting
+  static String? abiOverrideForTesting;
+
   Future<String> currentAbi() async {
+    if (abiOverrideForTesting != null) {
+      return abiOverrideForTesting!;
+    }
     final diagnostics = await NativeCommandService().getDiagnostics();
     final abi = diagnostics?['abi']?.toString();
     return (abi == null || abi.isEmpty) ? 'unknown' : abi;
@@ -1721,6 +1827,32 @@ class CoreArtifactStatus {
   final int? archiveBytes;
 
   const CoreArtifactStatus({
+    required this.available,
+    required this.installable,
+    required this.abi,
+    required this.source,
+    required this.reason,
+    required this.status,
+    required this.location,
+    this.version = '',
+    this.archiveSha256,
+    this.archiveBytes,
+  });
+}
+
+class OpenSshArtifactStatus {
+  final bool available;
+  final bool installable;
+  final String abi;
+  final String source;
+  final String reason;
+  final String status;
+  final String location;
+  final String version;
+  final String? archiveSha256;
+  final int? archiveBytes;
+
+  const OpenSshArtifactStatus({
     required this.available,
     required this.installable,
     required this.abi,

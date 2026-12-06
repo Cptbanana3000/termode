@@ -361,6 +361,13 @@ class MainActivity: FlutterActivity() {
                     val jqExecutable = java.io.File(nativeLibraryDir, "libtermode_jq_exec.so")
                     val rgExecutable = java.io.File(nativeLibraryDir, "libtermode_rg_exec.so")
                     val sqlite3Executable = java.io.File(nativeLibraryDir, "libtermode_sqlite3_exec.so")
+                    val sshExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_exec.so")
+                    val scpExecutable = java.io.File(nativeLibraryDir, "libtermode_scp_exec.so")
+                    val sftpExecutable = java.io.File(nativeLibraryDir, "libtermode_sftp_exec.so")
+                    val sshKeygenExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_keygen_exec.so")
+                    val sshKeyscanExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_keyscan_exec.so")
+                    val sshAgentExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_agent_exec.so")
+                    val sshAddExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_add_exec.so")
                     result.success(
                         mapOf(
                             "nativeLibraryDir" to nativeLibraryDir,
@@ -387,7 +394,28 @@ class MainActivity: FlutterActivity() {
                             "rgExecutableCanExecute" to rgExecutable.canExecute(),
                             "sqlite3Executable" to sqlite3Executable.absolutePath,
                             "sqlite3ExecutableExists" to sqlite3Executable.isFile,
-                            "sqlite3ExecutableCanExecute" to sqlite3Executable.canExecute()
+                            "sqlite3ExecutableCanExecute" to sqlite3Executable.canExecute(),
+                            "sshExecutable" to sshExecutable.absolutePath,
+                            "sshExecutableExists" to sshExecutable.isFile,
+                            "sshExecutableCanExecute" to sshExecutable.canExecute(),
+                            "scpExecutable" to scpExecutable.absolutePath,
+                            "scpExecutableExists" to scpExecutable.isFile,
+                            "scpExecutableCanExecute" to scpExecutable.canExecute(),
+                            "sftpExecutable" to sftpExecutable.absolutePath,
+                            "sftpExecutableExists" to sftpExecutable.isFile,
+                            "sftpExecutableCanExecute" to sftpExecutable.canExecute(),
+                            "sshKeygenExecutable" to sshKeygenExecutable.absolutePath,
+                            "sshKeygenExecutableExists" to sshKeygenExecutable.isFile,
+                            "sshKeygenExecutableCanExecute" to sshKeygenExecutable.canExecute(),
+                            "sshKeyscanExecutable" to sshKeyscanExecutable.absolutePath,
+                            "sshKeyscanExecutableExists" to sshKeyscanExecutable.isFile,
+                            "sshKeyscanExecutableCanExecute" to sshKeyscanExecutable.canExecute(),
+                            "sshAgentExecutable" to sshAgentExecutable.absolutePath,
+                            "sshAgentExecutableExists" to sshAgentExecutable.isFile,
+                            "sshAgentExecutableCanExecute" to sshAgentExecutable.canExecute(),
+                            "sshAddExecutable" to sshAddExecutable.absolutePath,
+                            "sshAddExecutableExists" to sshAddExecutable.isFile,
+                            "sshAddExecutableCanExecute" to sshAddExecutable.canExecute()
                         )
                     )
                 }
@@ -2071,11 +2099,87 @@ class MainActivity: FlutterActivity() {
                                   *) PROMPT_COMMAND="__termode_osc7${'$'}{PROMPT_COMMAND:+;${'$'}PROMPT_COMMAND}" ;;
                                 esac
                                 PS1='termode:${'$'}(__termode_prompt_dir) \$ '
+                                __termode_has_flag() {
+                                  local flag="${'$'}1"; shift
+                                  local arg
+                                  for arg in "${'$'}@"; do
+                                    case "${'$'}arg" in
+                                      "${'$'}flag"|"${'$'}flag"*) return 0 ;;
+                                    esac
+                                  done
+                                  return 1
+                                }
+                                ssh() {
+                                  if ! __termode_has_flag -F "${'$'}@" && [ -f "${'$'}TERMODE_USR/etc/ssh/termode_ssh_config" ]; then
+                                    command ssh -F "${'$'}TERMODE_USR/etc/ssh/termode_ssh_config" "${'$'}@"
+                                  else
+                                    command ssh "${'$'}@"
+                                  fi
+                                }
+                                scp() {
+                                  local extra=()
+                                  if ! __termode_has_flag -S "${'$'}@" && [ -x "${'$'}TERMODE_BIN/ssh" ]; then
+                                    extra+=(-S "${'$'}TERMODE_BIN/ssh")
+                                  fi
+                                  if ! __termode_has_flag -F "${'$'}@" && [ -f "${'$'}TERMODE_USR/etc/ssh/termode_ssh_config" ]; then
+                                    extra+=(-F "${'$'}TERMODE_USR/etc/ssh/termode_ssh_config")
+                                  fi
+                                  command scp "${'$'}{extra[@]}" "${'$'}@"
+                                }
+                                sftp() {
+                                  local extra=()
+                                  if ! __termode_has_flag -S "${'$'}@" && [ -x "${'$'}TERMODE_BIN/ssh" ]; then
+                                    extra+=(-S "${'$'}TERMODE_BIN/ssh")
+                                  fi
+                                  if ! __termode_has_flag -F "${'$'}@" && [ -f "${'$'}TERMODE_USR/etc/ssh/termode_ssh_config" ]; then
+                                    extra+=(-F "${'$'}TERMODE_USR/etc/ssh/termode_ssh_config")
+                                  fi
+                                  command sftp "${'$'}{extra[@]}" "${'$'}@"
+                                }
+                                ssh-add() {
+                                  if [ "${'$'}#" -eq 0 ]; then
+                                    local keys=() k
+                                    for k in "${'$'}HOME/.ssh/id_ed25519" "${'$'}HOME/.ssh/id_ecdsa" "${'$'}HOME/.ssh/id_rsa"; do
+                                      [ -f "${'$'}k" ] && keys+=("${'$'}k")
+                                    done
+                                    if [ "${'$'}{#keys[@]}" -gt 0 ]; then
+                                      command ssh-add "${'$'}{keys[@]}"
+                                      return ${'$'}?
+                                    fi
+                                  fi
+                                  command ssh-add "${'$'}@"
+                                }
                                 if [ -f "${'$'}HOME/.bashrc" ]; then
                                   . "${'$'}HOME/.bashrc"
                                 fi
                                 """.trimIndent() + "\n"
                             )
+                        }
+                        val sshConfigDir = java.io.File(etcDir, "ssh")
+                        if (!sshConfigDir.exists()) sshConfigDir.mkdirs()
+                        val termodeSshConfig = java.io.File(sshConfigDir, "termode_ssh_config")
+                        if (!termodeSshConfig.exists()) {
+                            val homePath = homeDir.absolutePath
+                            termodeSshConfig.writeText(
+                                """
+                                # Termode OpenSSH client configuration (overrides Termux compiled-in HOME)
+                                Include $homePath/.ssh/config
+                                Host *
+                                  UserKnownHostsFile $homePath/.ssh/known_hosts $homePath/.ssh/known_hosts2
+                                  IdentityFile $homePath/.ssh/id_ed25519
+                                  IdentityFile $homePath/.ssh/id_ecdsa
+                                  IdentityFile $homePath/.ssh/id_rsa
+                                  ServerAliveInterval 60
+                                  ServerAliveCountMax 3
+                                  AddKeysToAgent yes
+                                """.trimIndent() + "\n"
+                            )
+                        }
+                        val sshExec = java.io.File(applicationInfo.nativeLibraryDir, "libtermode_ssh_exec.so")
+                        val gitSshCommand = if (sshExec.isFile && sshExec.canExecute()) {
+                            "${sshExec.absolutePath} -F ${termodeSshConfig.absolutePath} -o StrictHostKeyChecking=accept-new"
+                        } else {
+                            "ssh -F ${termodeSshConfig.absolutePath} -o StrictHostKeyChecking=accept-new"
                         }
                         val bashLink = java.io.File(binDir, "bash")
                         val effectiveShell = if (useBash) {
@@ -2120,6 +2224,7 @@ class MainActivity: FlutterActivity() {
                                 "GIT_CONFIG_NOSYSTEM",
                                 "GIT_DISCOVERY_ACROSS_FILESYSTEM",
                                 "GIT_TEMPLATE_DIR",
+                                "GIT_SSH_COMMAND",
                                 "XDG_CONFIG_HOME",
                                 "LD_LIBRARY_PATH",
                                 "OPENSSL_CONF",
@@ -2156,6 +2261,7 @@ class MainActivity: FlutterActivity() {
                                 "1",
                                 "1",
                                 java.io.File(usrDir, "share/git-core/templates").absolutePath,
+                                gitSshCommand,
                                 configDir.absolutePath,
                                 "${java.io.File(usrDir, "lib").absolutePath}:${applicationInfo.nativeLibraryDir}",
                                 "/dev/null",

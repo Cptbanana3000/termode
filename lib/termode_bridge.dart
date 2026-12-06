@@ -110,6 +110,7 @@ class TermodeEngine {
     await runtime.init();
     if (Platform.isAndroid) {
       await RuntimeBinaryPackageService().ensureCoreCliInstalled();
+      await RuntimeBinaryPackageService().ensureOpenSshInstalled();
     }
     SettingsService().loadFromJson(null);
     _initialized = true;
@@ -334,6 +335,7 @@ class TermodeEngine {
     final pythonInstalled = await python.isPythonAvailable();
     final pipInstalled = await pip.isPipAvailable();
     final coreCliInstalled = await packages.coreCliInstalled();
+    final openSshInstalled = await packages.openSshInstalled();
     final osintDoc = await osint.doctor();
     final stackDoc = await stacks.doctor(workingDirectory: cwd);
     final npmDoc = await npm.doctor(workingDirectory: cwd);
@@ -341,14 +343,15 @@ class TermodeEngine {
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.91',
+      'engineMilestone': 'v0.92',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
       'runtimes': {
         'shell': coreCliInstalled ? 'bash 5.3.20 (arm64-v8a)' : '/system/bin/sh',
         'coreCli': coreCliInstalled ? 'INSTALLED (bash, curl, jq, rg, sqlite3)' : 'AVAILABLE (not installed)',
-        'git': gitInstalled ? 'INSTALLED (arm64-v8a + Smart-HTTP)' : 'AVAILABLE (not installed)',
+        'openssh': openSshInstalled ? 'INSTALLED (ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add)' : 'AVAILABLE (not installed)',
+        'git': gitInstalled ? 'INSTALLED (arm64-v8a + Smart-HTTP + SSH)' : 'AVAILABLE (not installed)',
         'node': nodeInstalled ? 'INSTALLED' : 'PROTOTYPE (v0.66)',
         'npm': npmInstalled ? 'INSTALLED' : 'PROTOTYPE (v0.67)',
         'python': pythonInstalled ? 'INSTALLED (3.14)' : 'NOT_INSTALLED',
@@ -357,7 +360,9 @@ class TermodeEngine {
       },
       'git': {
         'installed': gitInstalled,
-        'remoteTransport': 'Smart-HTTP side-band-64k',
+        'remoteTransport': openSshInstalled
+            ? 'Smart-HTTP side-band-64k + OpenSSH 10.6p2'
+            : 'Smart-HTTP side-band-64k',
         'hasSshKey': await ssh.hasKeyPair(),
       },
       'servers': {

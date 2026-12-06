@@ -1,0 +1,67 @@
+{
+  "name": "openssh",
+  "version": "10.6p2",
+  "termode_milestone": "v0.92",
+  "created_by": "Termode upstream Android Bionic OpenSSH bundle",
+  "candidate": false,
+  "template_only": false,
+  "kind": "native-tool-bundle",
+  "abi": "arm64-v8a",
+  "source": "upstream-termux-bionic",
+  "executable_strategy": "native-library-dir",
+  "archive_name": "openssh.tar.gz",
+  "archive_sha256": "f37d2c90b62e64106c9b61720ce131364f69b7820476981cee9f6d954005b5f4",
+  "archive_bytes": 763287,
+  "binaries": [
+    {
+      "command": "ssh",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_ssh_exec.so",
+      "sha256": "1930a1ece53b7c1cf1d8b72229f820bacbd923afb82ff8bb9f6f29c283bc28b3",
+      "bytes": 756928
+    },
+    {
+      "command": "scp",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_scp_exec.so",
+      "sha256": "7db1af879ede3f8a9a451a6e044430d6b54c037cf6670341406cee8b37da07bc",
+      "bytes": 181472
+    },
+    {
+      "command": "sftp",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_sftp_exec.so",
+      "sha256": "1c1a5db250741a22f2cbb1b5c04392c57ba98404b0a190ae819a4f31ad30d118",
+      "bytes": 192520
+    },
+    {
+      "command": "ssh-keygen",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_ssh_keygen_exec.so",
+      "sha256": "0981a250df8fd8e5730dc03008ac22107c981841e3164ea795c0ec449e759e9c",
+      "bytes": 418344
+    },
+    {
+      "command": "ssh-keyscan",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_ssh_keyscan_exec.so",
+      "sha256": "2b47d38810348fe859b0506ca7eb1cc4285e31b4a6a17302b814cb8c810ce63a",
+      "bytes": 408296
+    },
+    {
+      "command": "ssh-agent",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_ssh_agent_exec.so",
+      "sha256": "8dc1bf286b9f4f08b54e1cd273ec1f4dd79ec639bc69de4e1a7f2952616093b6",
+      "bytes": 302176
+    },
+    {
+      "command": "ssh-add",
+      "version": "10.6p2",
+      "executable_package_name": "libtermode_ssh_add_exec.so",
+      "sha256": "3788b741e55fec77f4b6d8e4061e1be0a882592a0de9b64be11005897851202a",
+      "bytes": 324512
+    }
+  ],
+  "execution_policy_note": "Executable ELFs live in applicationInfo.nativeLibraryDir as libtermode_*_exec.so and are symlinked from usr/bin; minimal shared libraries extract into usr/lib."
+}
