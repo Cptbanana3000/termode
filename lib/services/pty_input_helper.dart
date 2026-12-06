@@ -28,6 +28,8 @@ class PtyInputHelper {
   };
 
   bool _isSyncing = false;
+  Offset? _pointerDownPosition;
+  DateTime? _pointerDownTime;
 
   bool get isSyncing => _isSyncing;
 
@@ -409,5 +411,39 @@ class PtyInputHelper {
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeOut,
     );
+  }
+
+  /// Records a pointer-down inside the terminal viewport to distinguish quick
+  /// taps from scroll drags and long-press text selection.
+  void recordPointerDown(Offset position) {
+    _pointerDownPosition = position;
+    _pointerDownTime = DateTime.now();
+  }
+
+  /// Clears tap tracking when the pointer drags beyond the touch slop.
+  void updatePointerMove(Offset position) {
+    if (_pointerDownPosition != null &&
+        (position - _pointerDownPosition!).distance > 10.0) {
+      _pointerDownPosition = null;
+      _pointerDownTime = null;
+    }
+  }
+
+  /// Requests focus and shows the soft keyboard only for short taps (< 300 ms).
+  void handlePointerUp(Offset position, FocusNode focusNode) {
+    final downPos = _pointerDownPosition;
+    final downTime = _pointerDownTime;
+    _pointerDownPosition = null;
+    _pointerDownTime = null;
+    if (downPos == null || downTime == null) return;
+    final distance = (position - downPos).distance;
+    final elapsed = DateTime.now().difference(downTime);
+    if (distance < 10.0 && elapsed < const Duration(milliseconds: 300)) {
+      Future.delayed(const Duration(milliseconds: 50), () {
+        if (!focusNode.canRequestFocus) return;
+        focusNode.requestFocus();
+        SystemChannels.textInput.invokeMethod('TextInput.show');
+      });
+    }
   }
 }

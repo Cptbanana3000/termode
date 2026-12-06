@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../models/terminal_line.dart';
 import '../services/settings_service.dart';
 
 import '../models/terminal_cell.dart';
 import '../services/pty_input_helper.dart';
+import '../services/terminal_search_controller.dart';
 import '../services/terminal_session_service.dart';
 import 'blinking_cursor.dart';
 
@@ -16,6 +16,7 @@ class TerminalView extends StatefulWidget {
   final FocusNode focusNode;
   final String prompt;
   final ValueChanged<String> onSubmit;
+  final TerminalSearchController? searchController;
 
   const TerminalView({
     super.key,
@@ -26,6 +27,7 @@ class TerminalView extends StatefulWidget {
     required this.focusNode,
     required this.prompt,
     required this.onSubmit,
+    this.searchController,
   });
 
   @override
@@ -34,7 +36,156 @@ class TerminalView extends StatefulWidget {
 
 class _TerminalViewState extends State<TerminalView> {
   final GlobalKey _ptyInputKey = GlobalKey();
+  final GlobalKey _activeMatchKey = GlobalKey();
   bool _wasAltScreen = false;
+  bool _showJumpToBottom = false;
+  TerminalSearchMatch? _lastScrolledMatch;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.scrollController.addListener(_onScrollChanged);
+    widget.searchController?.addListener(_onSearchChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onScrollChanged());
+  }
+
+  @override
+  void didUpdateWidget(TerminalView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollController != widget.scrollController) {
+      oldWidget.scrollController.removeListener(_onScrollChanged);
+      widget.scrollController.addListener(_onScrollChanged);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onScrollChanged());
+    }
+    if (oldWidget.searchController != widget.searchController) {
+      oldWidget.searchController?.removeListener(_onSearchChanged);
+      widget.searchController?.addListener(_onSearchChanged);
+      _lastScrolledMatch = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scrollController.removeListener(_onScrollChanged);
+    widget.searchController?.removeListener(_onSearchChanged);
+    super.dispose();
+  }
+
+  void _onScrollChanged() {
+    if (!widget.scrollController.hasClients) return;
+    final pos = widget.scrollController.position;
+    final shouldShow = pos.maxScrollExtent - pos.pixels > 80.0;
+    if (shouldShow != _showJumpToBottom && mounted) {
+      setState(() {
+        _showJumpToBottom = shouldShow;
+      });
+    }
+  }
+
+  void _onSearchChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _jumpToBottom() {
+    if (!widget.scrollController.hasClients) return;
+    widget.scrollController.animateTo(
+      widget.scrollController.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _scrollToMatchIfNeeded(
+    TerminalSearchMatch? activeMatch,
+    int rowCount,
+  ) {
+    if (activeMatch == null || activeMatch == _lastScrolledMatch) return;
+    _lastScrolledMatch = activeMatch;
+    if (_activeMatchKey.currentContext != null) {
+      Scrollable.ensureVisible(
+        _activeMatchKey.currentContext!,
+        alignment: 0.4,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+      );
+      return;
+    }
+    if (widget.scrollController.hasClients && rowCount > 1) {
+      final fraction = (activeMatch.rowIndex / (rowCount - 1)).clamp(0.0, 1.0);
+      widget.scrollController.jumpTo(
+        fraction * widget.scrollController.position.maxScrollExtent,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _activeMatchKey.currentContext != null) {
+          Scrollable.ensureVisible(
+            _activeMatchKey.currentContext!,
+            alignment: 0.4,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
+
+  List<InlineSpan> _applySearchHighlights(
+    String text,
+    TextStyle style,
+    List<TerminalSearchMatch> rowMatches,
+    TerminalSearchMatch? activeMatch,
+    SettingsService settings, {
+    int baseOffset = 0,
+  }) {
+    if (rowMatches.isEmpty || text.isEmpty) {
+      return [TextSpan(text: text, style: style)];
+    }
+
+    final int spanEnd = baseOffset + text.length;
+    final List<InlineSpan> result = [];
+    int cursor = baseOffset;
+
+    for (final match in rowMatches) {
+      if (match.endCol <= cursor) continue;
+      if (match.startCol >= spanEnd) break;
+
+      final int mStart = match.startCol > cursor ? match.startCol : cursor;
+      final int mEnd = match.endCol < spanEnd ? match.endCol : spanEnd;
+
+      if (mStart > cursor) {
+        result.add(
+          TextSpan(
+            text: text.substring(cursor - baseOffset, mStart - baseOffset),
+            style: style,
+          ),
+        );
+      }
+
+      final isActive = match == activeMatch;
+      result.add(
+        TextSpan(
+          text: text.substring(mStart - baseOffset, mEnd - baseOffset),
+          style: style.copyWith(
+            backgroundColor:
+                isActive ? settings.primaryColor : const Color(0x55FFB000),
+            color: isActive ? settings.backgroundColor : style.color,
+            fontWeight: isActive ? FontWeight.bold : style.fontWeight,
+          ),
+        ),
+      );
+      cursor = mEnd;
+    }
+
+    if (cursor < spanEnd) {
+      result.add(
+        TextSpan(
+          text: text.substring(cursor - baseOffset),
+          style: style,
+        ),
+      );
+    }
+    return result;
+  }
 
   Widget _buildPtyTextField(TextStyle baseStyle) {
     return KeyedSubtree(
@@ -72,11 +223,13 @@ class _TerminalViewState extends State<TerminalView> {
     TextStyle baseStyle,
     SettingsService settings, {
     int? cursorCol,
+    List<TerminalSearchMatch> rowMatches = const [],
+    TerminalSearchMatch? activeMatch,
   }) {
     if (row.isEmpty) {
       if (cursorCol == 0) {
-        return RichText(
-          text: TextSpan(
+        return Text.rich(
+          TextSpan(
             text: ' ',
             style: baseStyle.copyWith(
               color: settings.backgroundColor,
@@ -85,12 +238,12 @@ class _TerminalViewState extends State<TerminalView> {
           ),
         );
       }
-      return RichText(
-        text: TextSpan(text: ' ', style: baseStyle),
+      return Text.rich(
+        TextSpan(text: ' ', style: baseStyle),
       );
     }
 
-    final List<TextSpan> spans = [];
+    final List<InlineSpan> spans = [];
     int start = 0;
     while (start < row.length) {
       final style = row[start].style;
@@ -121,23 +274,33 @@ class _TerminalViewState extends State<TerminalView> {
           ? fg.withValues(alpha: 0.65)
           : fg;
 
-      spans.add(
-        TextSpan(
-          text: text,
-          style: baseStyle.copyWith(
-            color: effectiveColor,
-            backgroundColor: bg,
-            fontWeight: fontWeight,
-            decoration: style.underline ? TextDecoration.underline : null,
-          ),
-        ),
+      final runStyle = baseStyle.copyWith(
+        color: effectiveColor,
+        backgroundColor: bg,
+        fontWeight: fontWeight,
+        decoration: style.underline ? TextDecoration.underline : null,
       );
+
+      if (isCursorStart || rowMatches.isEmpty) {
+        spans.add(TextSpan(text: text, style: runStyle));
+      } else {
+        spans.addAll(
+          _applySearchHighlights(
+            text,
+            runStyle,
+            rowMatches,
+            activeMatch,
+            settings,
+            baseOffset: start,
+          ),
+        );
+      }
 
       start = end;
     }
 
-    return RichText(
-      text: TextSpan(style: baseStyle, children: spans),
+    return Text.rich(
+      TextSpan(style: baseStyle, children: spans),
     );
   }
 
@@ -267,112 +430,162 @@ class _TerminalViewState extends State<TerminalView> {
                 ? ansiBuffer.rows.length
                 : widget.lines.length;
 
+            final sc = widget.searchController;
+            Map<int, List<TerminalSearchMatch>> matchesByRow = const {};
+            TerminalSearchMatch? activeMatch;
+            if (sc != null && sc.isOpen) {
+              final rowTexts = useAnsi && ansiBuffer != null
+                  ? ansiBuffer.rows
+                        .map((r) => r.map((c) => c.char).join('').trimRight())
+                        .toList()
+                  : widget.lines.map((l) => l.text).toList();
+              final matchesChanged = sc.updateMatchesFromRows(rowTexts);
+              activeMatch = sc.activeMatch;
+              if (sc.matches.isNotEmpty) {
+                final grouped = <int, List<TerminalSearchMatch>>{};
+                for (final m in sc.matches) {
+                  grouped.putIfAbsent(m.rowIndex, () => []).add(m);
+                }
+                matchesByRow = grouped;
+              }
+              if (matchesChanged ||
+                  (activeMatch != null && activeMatch != _lastScrolledMatch)) {
+                final target = activeMatch;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  if (matchesChanged) {
+                    sc.refreshNotifications();
+                  }
+                  _scrollToMatchIfNeeded(target, rowCount);
+                });
+              }
+            }
+
             return GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => widget.focusNode.requestFocus(),
               child: Container(
                 color: settings.backgroundColor,
                 padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                child: SelectionArea(
-                  child: CustomScrollView(
-                    controller: widget.scrollController,
-                    slivers: [
-                      SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) {
-                            if (useAnsi && ansiBuffer != null) {
-                              final row = ansiBuffer.rows[index];
-                              int lastNonSpace = row.length - 1;
-                              while (lastNonSpace >= 0 &&
-                                  row[lastNonSpace].char == ' ') {
-                                lastNonSpace--;
-                              }
-                              final visibleCells = lastNonSpace >= 0
-                                  ? row.sublist(0, lastNonSpace + 1)
-                                  : <TerminalCell>[];
+                child: Stack(
+                  children: [
+                    SelectionArea(
+                      child: CustomScrollView(
+                        controller: widget.scrollController,
+                        slivers: [
+                          SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) {
+                                final rowMatches =
+                                    matchesByRow[index] ?? const [];
+                                final isTargetRow =
+                                    activeMatch != null &&
+                                    activeMatch.rowIndex == index;
+                                final rowKey = isTargetRow
+                                    ? _activeMatchKey
+                                    : null;
 
-                              return Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 2.0),
-                                child: GestureDetector(
-                                  onLongPress: () {
-                                    final plainText = visibleCells
-                                        .map((c) => c.char)
-                                        .join('')
-                                        .trimRight();
-                                    Clipboard.setData(
-                                        ClipboardData(text: plainText));
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Copied: "${plainText.length > 30 ? '${plainText.substring(0, 30)}...' : plainText}"',
-                                          style: const TextStyle(
-                                            fontFamily: 'monospace',
-                                          ),
-                                        ),
-                                        backgroundColor: settings.primaryColor,
-                                        duration:
-                                            const Duration(milliseconds: 800),
-                                        behavior: SnackBarBehavior.floating,
-                                        width: 250,
-                                      ),
-                                    );
-                                  },
-                                  child: _buildAnsiRowText(
-                                    visibleCells,
-                                    baseStyle,
-                                    settings,
-                                  ),
-                                ),
-                              );
-                            } else {
-                              final line = widget.lines[index];
-                              return Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 2.0),
-                                child: GestureDetector(
-                                  onLongPress: () {
-                                    Clipboard.setData(
-                                        ClipboardData(text: line.text));
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Copied: "${line.text.length > 30 ? '${line.text.substring(0, 30)}...' : line.text}"',
-                                          style: const TextStyle(
-                                            fontFamily: 'monospace',
-                                          ),
-                                        ),
-                                        backgroundColor: settings.primaryColor,
-                                        duration:
-                                            const Duration(milliseconds: 800),
-                                        behavior: SnackBarBehavior.floating,
-                                        width: 250,
-                                      ),
-                                    );
-                                  },
-                                  child: _buildLineText(
-                                    context,
-                                    line,
-                                    baseStyle,
-                                    settings,
-                                  ),
-                                ),
-                              );
-                            }
-                          },
-                          childCount: rowCount,
-                        ),
+                                if (useAnsi && ansiBuffer != null) {
+                                  final row = ansiBuffer.rows[index];
+                                  int lastNonSpace = row.length - 1;
+                                  while (lastNonSpace >= 0 &&
+                                      row[lastNonSpace].char == ' ') {
+                                    lastNonSpace--;
+                                  }
+                                  final visibleCells = lastNonSpace >= 0
+                                      ? row.sublist(0, lastNonSpace + 1)
+                                      : <TerminalCell>[];
+
+                                  return Padding(
+                                    key: rowKey,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 2.0,
+                                    ),
+                                    child: _buildAnsiRowText(
+                                      visibleCells,
+                                      baseStyle,
+                                      settings,
+                                      rowMatches: rowMatches,
+                                      activeMatch: activeMatch,
+                                    ),
+                                  );
+                                } else {
+                                  final line = widget.lines[index];
+                                  return Padding(
+                                    key: rowKey,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 2.0,
+                                    ),
+                                    child: _buildLineText(
+                                      context,
+                                      line,
+                                      baseStyle,
+                                      settings,
+                                      rowMatches: rowMatches,
+                                      activeMatch: activeMatch,
+                                    ),
+                                  );
+                                }
+                              },
+                              childCount: rowCount,
+                            ),
+                          ),
+                          if (widget.showInput)
+                            SliverToBoxAdapter(
+                              child: _buildActivePromptLine(
+                                context,
+                                settings,
+                                baseStyle,
+                              ),
+                            ),
+                        ],
                       ),
-                      if (widget.showInput)
-                        SliverToBoxAdapter(
-                          child: _buildActivePromptLine(
-                            context,
-                            settings,
-                            baseStyle,
+                    ),
+                    if (_showJumpToBottom)
+                      Positioned(
+                        right: 10,
+                        bottom: 10,
+                        child: Material(
+                          color: const Color(0xFF1E1E1E),
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: _jumpToBottom,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0xFF3A3A3A),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.arrow_downward,
+                                    size: 14,
+                                    color: settings.primaryColor,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Text(
+                                    'Bottom',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontFamily: 'monospace',
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
             );
@@ -497,8 +710,10 @@ class _TerminalViewState extends State<TerminalView> {
     BuildContext context,
     TerminalLine line,
     TextStyle baseStyle,
-    SettingsService settings,
-  ) {
+    SettingsService settings, {
+    List<TerminalSearchMatch> rowMatches = const [],
+    TerminalSearchMatch? activeMatch,
+  }) {
     Color color = settings.textColor;
     if (line.type == LineType.input) {
       color = settings.primaryColor;
@@ -511,32 +726,64 @@ class _TerminalViewState extends State<TerminalView> {
       final parts = line.text.split('  ');
       if (parts.length > 1 || line.text.endsWith('/')) {
         final List<InlineSpan> spans = [];
+        int offset = 0;
         for (int i = 0; i < parts.length; i++) {
           final part = parts[i];
           final isDirectory = part.endsWith('/');
-
-          spans.add(
-            TextSpan(
-              text: part,
-              style: TextStyle(
-                color: isDirectory
-                    ? const Color(0xFF62A0EA) // Accent blue for folders
-                    : settings.textColor,
-                fontWeight: isDirectory ? FontWeight.bold : FontWeight.normal,
-              ),
-            ),
+          final partStyle = baseStyle.copyWith(
+            color: isDirectory
+                ? const Color(0xFF62A0EA) // Accent blue for folders
+                : settings.textColor,
+            fontWeight: isDirectory ? FontWeight.bold : FontWeight.normal,
           );
 
+          spans.addAll(
+            _applySearchHighlights(
+              part,
+              partStyle,
+              rowMatches,
+              activeMatch,
+              settings,
+              baseOffset: offset,
+            ),
+          );
+          offset += part.length;
+
           if (i < parts.length - 1) {
-            spans.add(const TextSpan(text: '  '));
+            spans.addAll(
+              _applySearchHighlights(
+                '  ',
+                baseStyle,
+                rowMatches,
+                activeMatch,
+                settings,
+                baseOffset: offset,
+              ),
+            );
+            offset += 2;
           }
         }
-        return RichText(
-          text: TextSpan(style: baseStyle, children: spans),
+        return Text.rich(
+          TextSpan(style: baseStyle, children: spans),
         );
       }
     }
 
-    return Text(line.text, style: baseStyle.copyWith(color: color));
+    final lineStyle = baseStyle.copyWith(color: color);
+    if (rowMatches.isEmpty) {
+      return Text(line.text, style: lineStyle);
+    }
+    return Text.rich(
+      TextSpan(
+        style: lineStyle,
+        children: _applySearchHighlights(
+          line.text,
+          lineStyle,
+          rowMatches,
+          activeMatch,
+          settings,
+        ),
+      ),
+    );
   }
 }

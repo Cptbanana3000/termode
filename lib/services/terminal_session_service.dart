@@ -36,6 +36,8 @@ class TerminalSessionService extends ChangeNotifier {
   final List<TerminalSession> _sessions = [];
   int _activeSessionIndex = 0;
   int _sessionCounter = 0;
+  int? _lastViewportCols;
+  int? _lastViewportRows;
   PersistenceService _persistenceService = PersistenceService();
   final Map<String, _HelperReloadState> _pendingHelperReloads = {};
   final Map<String, StringBuffer> _orphanHelperMarkerBuffers = {};
@@ -47,6 +49,12 @@ class TerminalSessionService extends ChangeNotifier {
   static const String helperReloadStatusMarker =
       '__TERMODE_HELPER_RELOAD_STATUS__';
   static const String helperReloadEndMarker = '__TERMODE_HELPER_RELOAD_END__';
+
+  /// Most recently measured terminal viewport width in columns, if any.
+  int? get lastViewportCols => _lastViewportCols;
+
+  /// Most recently measured terminal viewport height in rows, if any.
+  int? get lastViewportRows => _lastViewportRows;
 
   List<TerminalSession> get sessions => List.unmodifiable(_sessions);
   int get activeSessionIndex => _activeSessionIndex;
@@ -387,6 +395,9 @@ class TerminalSessionService extends ChangeNotifier {
       }
       if (session.isRealPtyActive || session.isPtyInteractionActive) {
         syncPtyCwd(session);
+      }
+      if (_lastViewportCols != null && _lastViewportRows != null) {
+        resizeRealPty(session.id, _lastViewportCols!, _lastViewportRows!);
       }
       notifyListeners();
       saveState();
@@ -1324,6 +1335,8 @@ class TerminalSessionService extends ChangeNotifier {
 
   void clearMemoryStateForTesting() {
     _sessions.clear();
+    _lastViewportCols = null;
+    _lastViewportRows = null;
     _createNewSession();
     _activeSessionIndex = 0;
     for (final state in _pendingHelperReloads.values) {
@@ -1972,8 +1985,16 @@ class TerminalSessionService extends ChangeNotifier {
     if (session.isRealPtyActive) return true;
     if (session.isPtyInitializing) return false;
 
-    final effectiveCols = (cols ?? session.lastResizeCols ?? 80).clamp(20, 400);
-    final effectiveRows = (rows ?? session.lastResizeRows ?? 24).clamp(8, 200);
+    final effectiveCols =
+        (cols ?? session.lastResizeCols ?? _lastViewportCols ?? 80).clamp(
+          20,
+          400,
+        );
+    final effectiveRows =
+        (rows ?? session.lastResizeRows ?? _lastViewportRows ?? 24).clamp(
+          8,
+          200,
+        );
     session.lastResizeCols = effectiveCols;
     session.lastResizeRows = effectiveRows;
     session.ansiBuffer.resize(effectiveCols, effectiveRows);
@@ -2021,6 +2042,7 @@ class TerminalSessionService extends ChangeNotifier {
     session.ansiBuffer.resize(clampedCols, clampedRows);
 
     if (!session.isRealPtyActive) {
+      notifyListeners();
       return false;
     }
 
@@ -2035,16 +2057,20 @@ class TerminalSessionService extends ChangeNotifier {
         session.lastResizeAt = DateTime.now();
         session.lastResizeNotified = true;
       }
+      notifyListeners();
       return resized == true;
     } catch (e) {
       debugPrint('Error resizing real PTY: $e');
+      notifyListeners();
       return false;
     }
   }
 
   Future<void> notifyViewportSize(int cols, int rows) async {
+    _lastViewportCols = cols.clamp(20, 400);
+    _lastViewportRows = rows.clamp(8, 200);
     if (_sessions.isEmpty) return;
-    await resizeRealPty(activeSession.id, cols, rows);
+    await resizeRealPty(activeSession.id, _lastViewportCols!, _lastViewportRows!);
   }
 
   void appendErrorToSession(String sessionId, String error) {

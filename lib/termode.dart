@@ -10,6 +10,7 @@ export 'termode_bridge.dart';
 
 // Embeddable Flutter Widgets & Controllers
 export 'widgets/extra_keyboard_row.dart';
+export 'widgets/terminal_search_bar.dart';
 export 'widgets/terminal_view.dart';
 export 'widgets/termode_embeddable_terminal.dart';
 
@@ -31,6 +32,7 @@ export 'services/python_environment_service.dart';
 export 'services/runtime_binary_package_service.dart';
 export 'services/runtime_bootstrap_service.dart';
 export 'services/settings_service.dart';
+export 'services/terminal_search_controller.dart';
 export 'services/terminal_session_service.dart';
 export 'services/virtual_filesystem.dart';
 export 'services/workspace_service.dart';

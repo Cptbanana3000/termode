@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/terminal_line.dart';
 import '../models/terminal_session.dart';
 import '../services/pty_input_helper.dart';
 import '../services/settings_service.dart';
+import '../services/terminal_search_controller.dart';
 import '../services/terminal_session_service.dart';
 import 'extra_keyboard_row.dart';
+import 'terminal_search_bar.dart';
 import 'terminal_view.dart';
 
 /// Styling configuration for [TermodeEmbeddableTerminal].
@@ -173,6 +174,27 @@ class TermodeTerminalController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the embedded scrollback search bar is currently open.
+  bool get isSearchOpen => _state?._searchController.isOpen ?? false;
+
+  /// Opens the embedded scrollback search bar.
+  void openSearch() {
+    _state?._searchController.open();
+    notifyListeners();
+  }
+
+  /// Closes the embedded scrollback search bar.
+  void closeSearch() {
+    _state?._searchController.close();
+    notifyListeners();
+  }
+
+  /// Toggles the embedded scrollback search bar.
+  void toggleSearch() {
+    _state?._searchController.toggle();
+    notifyListeners();
+  }
+
   /// Switches the active session by index.
   void setActiveSession(int index) {
     _sessionService.setActiveSession(index);
@@ -222,12 +244,12 @@ class TermodeEmbeddableTerminal extends StatefulWidget {
 class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   final TerminalSessionService _sessionService = TerminalSessionService();
   final PtyInputHelper _ptyInputHelper = PtyInputHelper();
+  final TerminalSearchController _searchController = TerminalSearchController();
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _isCtrlActive = false;
   bool _isAltActive = false;
-  Offset? _pointerDownPosition;
   String? _lastReportedCwd;
   String? _lastReportedTitle;
 
@@ -295,6 +317,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
     widget.controller?._detach();
     _sessionService.removeListener(_onSessionChanged);
     _textController.removeListener(_onTextChanged);
+    _searchController.dispose();
     _scrollController.dispose();
     _textController.dispose();
     _focusNode.dispose();
@@ -333,6 +356,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   }
 
   void _scrollToBottom() {
+    if (_searchController.isOpen) return;
     if (_sessionService.activeSession.ansiBuffer.isAlternateScreen) return;
     if (_scrollController.hasClients) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -363,7 +387,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _sessionService,
+      listenable: Listenable.merge([_sessionService, _searchController]),
       builder: (context, _) {
         final session = _sessionService.activeSession;
         final settings = SettingsService();
@@ -377,39 +401,22 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
           child: Column(
             children: [
               if (widget.showTabs) _buildTabBar(settings),
+              if (_searchController.isOpen)
+                TerminalSearchBar(
+                  controller: _searchController,
+                  onClose: () => _focusNode.requestFocus(),
+                ),
               Expanded(
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
-                  onPointerDown: (event) {
-                    _pointerDownPosition = event.position;
-                  },
-                  onPointerMove: (event) {
-                    if (_pointerDownPosition != null) {
-                      final distance =
-                          (event.position - _pointerDownPosition!).distance;
-                      if (distance > 10.0) {
-                        _pointerDownPosition = null;
-                      }
-                    }
-                  },
-                  onPointerUp: (event) {
-                    if (_pointerDownPosition != null) {
-                      final difference =
-                          (event.position - _pointerDownPosition!).distance;
-                      if (difference < 10.0) {
-                        Future.delayed(
-                          const Duration(milliseconds: 50),
-                          () {
-                            _focusNode.requestFocus();
-                            SystemChannels.textInput.invokeMethod(
-                              'TextInput.show',
-                            );
-                          },
-                        );
-                      }
-                    }
-                    _pointerDownPosition = null;
-                  },
+                  onPointerDown: (event) =>
+                      _ptyInputHelper.recordPointerDown(event.position),
+                  onPointerMove: (event) =>
+                      _ptyInputHelper.updatePointerMove(event.position),
+                  onPointerUp: (event) => _ptyInputHelper.handlePointerUp(
+                    event.position,
+                    _focusNode,
+                  ),
                   child: TerminalView(
                     lines: session.lines,
                     scrollController: _scrollController,
@@ -417,6 +424,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                     textController: _textController,
                     focusNode: _focusNode,
                     prompt: _sessionService.currentPrompt,
+                    searchController: _searchController,
                     onSubmit: _handleCommandSubmit,
                   ),
                 ),
