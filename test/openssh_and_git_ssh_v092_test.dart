@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:termode/services/git_remote_transport_service.dart';
+import 'package:termode/services/git_ssh_service.dart';
 import 'package:termode/services/native_command_service.dart';
 import 'package:termode/services/runtime_artifact_registry_service.dart';
 import 'package:termode/services/runtime_binary_package_service.dart';
@@ -479,6 +480,165 @@ void main() {
       );
       expect(gitCommands.any((c) => c[0] == 'index-pack'), isTrue);
       expect(gitCommands.any((c) => c[0] == 'merge' && c.contains('origin/main')), isTrue);
+    });
+  });
+
+  group('v0.92 RFC 8032 Ed25519 SSH key generation', () {
+    late Directory tempRoot;
+
+    setUp(() async {
+      tempRoot = await Directory.systemTemp.createTemp('termode_v092_ed25519_');
+    });
+
+    tearDown(() async {
+      GitSshService().overrideHomeDir = null;
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    Uint8List hexToBytes(String hex) {
+      final out = Uint8List(hex.length ~/ 2);
+      for (int i = 0; i < out.length; i++) {
+        out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+      }
+      return out;
+    }
+
+    String bytesToHex(List<int> bytes) =>
+        bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+    test('deriveEd25519PublicKeyFromSeed matches RFC 8032 Section 7.1 test vectors', () {
+      // RFC 8032 Section 7.1 TEST 1
+      final seed1 = hexToBytes(
+        '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60',
+      );
+      expect(
+        bytesToHex(GitSshService.deriveEd25519PublicKeyFromSeed(seed1)),
+        equals('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'),
+      );
+
+      // RFC 8032 Section 7.1 TEST 2
+      final seed2 = hexToBytes(
+        '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb',
+      );
+      expect(
+        bytesToHex(GitSshService.deriveEd25519PublicKeyFromSeed(seed2)),
+        equals('3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c'),
+      );
+    });
+
+    test('generateKeyPair writes an OpenSSH keypair whose private seed derives the public key and passes OpenSSH signing', () async {
+      final sshService = GitSshService();
+      sshService.overrideHomeDir = tempRoot.path;
+
+      final pair = await sshService.generateKeyPair(
+        comment: 'verify@termode.dev',
+        overwrite: true,
+      );
+
+      final pubLine = File(pair.publicKeyPath).readAsStringSync().trim();
+      final pubParts = pubLine.split(' ');
+      expect(pubParts.length, greaterThanOrEqualTo(2));
+      expect(pubParts[0], equals('ssh-ed25519'));
+      final pubBlob = base64.decode(pubParts[1]);
+      // OpenSSH public key blob: uint32(11) + "ssh-ed25519" + uint32(32) + 32-byte pubkey
+      expect(pubBlob.length, equals(4 + 11 + 4 + 32));
+      final pubFromPubFile = Uint8List.fromList(pubBlob.sublist(19, 51));
+
+      // Parse OpenSSH private key PEM body
+      final privText = File(pair.privateKeyPath).readAsStringSync();
+      final pemLines = privText
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('-----'))
+          .join();
+      final privBlob = base64.decode(pemLines);
+      final magic = utf8.encode('openssh-key-v1\x00');
+      expect(privBlob.sublist(0, magic.length), equals(magic));
+
+      // Locate 64-byte priv64 (32-byte seed + 32-byte pub) inside private key body:
+      // pubFromPubFile appears in outer pubBlob, inner pubkey, and second half of priv64.
+      int lastPubIdx = -1;
+      for (int i = privBlob.length - 32; i >= 0; i--) {
+        bool match = true;
+        for (int j = 0; j < 32; j++) {
+          if (privBlob[i + j] != pubFromPubFile[j]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) {
+          lastPubIdx = i;
+          break;
+        }
+      }
+      expect(lastPubIdx, greaterThanOrEqualTo(32));
+      final seedFromPrivFile = Uint8List.fromList(
+        privBlob.sublist(lastPubIdx - 32, lastPubIdx),
+      );
+      expect(
+        GitSshService.deriveEd25519PublicKeyFromSeed(seedFromPrivFile),
+        equals(pubFromPubFile),
+      );
+
+      // If OpenSSH ssh-keygen is present on the test host, verify real signature round-trip.
+      final sshKeygenExe = Platform.isWindows
+          ? r'C:\Windows\System32\OpenSSH\ssh-keygen.exe'
+          : 'ssh-keygen';
+      final hasSshKeygen = Platform.isWindows
+          ? File(sshKeygenExe).existsSync()
+          : (await Process.run('which', [sshKeygenExe])).exitCode == 0;
+      if (hasSshKeygen) {
+        if (Platform.isWindows) {
+          final winPath = pair.privateKeyPath.replaceAll('/', '\\');
+          final username = Platform.environment['USERNAME'] ?? '';
+          if (username.isNotEmpty) {
+            await Process.run('icacls', [
+              winPath,
+              '/inheritance:r',
+              '/grant:r',
+              '$username:F',
+            ]);
+            await Process.run('icacls', [winPath, '/remove', 'CodexSandboxUsers']);
+          }
+        }
+        final msgFile = File('${tempRoot.path}/msg.txt');
+        await msgFile.writeAsString('termode-ed25519-verify');
+        final allowedSigners = File('${tempRoot.path}/allowed_signers');
+        await allowedSigners.writeAsString('verify@termode.dev $pubLine\n');
+
+        final signRes = await Process.run(sshKeygenExe, [
+          '-Y',
+          'sign',
+          '-f',
+          pair.privateKeyPath,
+          '-n',
+          'file',
+          msgFile.path,
+        ]);
+        expect(signRes.exitCode, equals(0), reason: '${signRes.stdout}\n${signRes.stderr}');
+
+        // Feed msgFile bytes to stdin for ssh-keygen -Y verify
+        final verifyProc = await Process.start(sshKeygenExe, [
+          '-Y',
+          'verify',
+          '-f',
+          allowedSigners.path,
+          '-I',
+          'verify@termode.dev',
+          '-n',
+          'file',
+          '-s',
+          '${msgFile.path}.sig',
+        ]);
+        verifyProc.stdin.add(await msgFile.readAsBytes());
+        await verifyProc.stdin.close();
+        final vOut = await utf8.decodeStream(verifyProc.stdout);
+        final vErr = await utf8.decodeStream(verifyProc.stderr);
+        final vCode = await verifyProc.exitCode;
+        expect(vCode, equals(0), reason: 'OpenSSH verify failed: $vOut\n$vErr');
+      }
     });
   });
 }

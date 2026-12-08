@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'runtime_prefix_service.dart';
 
 /// Represents an SSH Keypair managed by Termode.
@@ -126,20 +128,8 @@ class GitSshService {
       seed[i] = rng.nextInt(256);
     }
 
-    // 2. Derive Ed25519 clamped scalar
-    final clamped = Uint8List.fromList(seed);
-    clamped[0] &= 248;
-    clamped[31] &= 127;
-    clamped[31] |= 64;
-
-    var scalar = BigInt.zero;
-    for (int i = 31; i >= 0; i--) {
-      scalar = (scalar << 8) | BigInt.from(clamped[i]);
-    }
-
-    // 3. Compute public point and 32-byte public key
-    final pubPoint = _basePoint.mul(scalar);
-    final pubBytes = pubPoint.encode();
+    // 2. Derive Ed25519 public key per RFC 8032 Section 5.1.5 (SHA-512(seed)[0..31])
+    final pubBytes = deriveEd25519PublicKeyFromSeed(seed);
 
     // 4. Format OpenSSH public key blob:
     // string "ssh-ed25519", string pubkey
@@ -199,17 +189,25 @@ class GitSshService {
     await privFile.writeAsString('$openSshPrivate\n', flush: true);
     await pubFile.writeAsString('$openSshPublic\n', flush: true);
 
-    // Default ssh config
+    // Default ssh config (use explicit Termode path so Termux OpenSSH does not expand ~ to /data/data/com.termux)
     if (!await configFile.exists()) {
       await configFile.writeAsString(
         'Host github.com\n'
-        '  IdentityFile ~/.ssh/id_ed25519\n'
+        '  IdentityFile ${privFile.path}\n'
         '  StrictHostKeyChecking accept-new\n\n'
         'Host gitlab.com\n'
-        '  IdentityFile ~/.ssh/id_ed25519\n'
+        '  IdentityFile ${privFile.path}\n'
         '  StrictHostKeyChecking accept-new\n',
         flush: true,
       );
+    } else {
+      final existingCfg = await configFile.readAsString();
+      if (existingCfg.contains('~/.ssh/id_ed25519')) {
+        await configFile.writeAsString(
+          existingCfg.replaceAll('~/.ssh/id_ed25519', privFile.path),
+          flush: true,
+        );
+      }
     }
 
     // Set POSIX permissions on non-Windows platforms
@@ -231,6 +229,27 @@ class GitSshService {
       fingerprint: fingerprint,
       comment: comment,
     );
+  }
+
+  /// Derives the 32-byte RFC 8032 Ed25519 public key from a 32-byte seed.
+  ///
+  /// Per RFC 8032 Section 5.1.5, the seed is hashed with SHA-512, the lower
+  /// 32 bytes are clamped, and the scalar multiplies the Ed25519 base point.
+  static Uint8List deriveEd25519PublicKeyFromSeed(Uint8List seed) {
+    if (seed.length != 32) {
+      throw ArgumentError.value(seed.length, 'seed.length', 'Expected 32 bytes');
+    }
+    final digest = sha512.convert(seed).bytes;
+    final clamped = Uint8List.fromList(digest.sublist(0, 32));
+    clamped[0] &= 248;
+    clamped[31] &= 127;
+    clamped[31] |= 64;
+
+    var scalar = BigInt.zero;
+    for (int i = 31; i >= 0; i--) {
+      scalar = (scalar << 8) | BigInt.from(clamped[i]);
+    }
+    return _basePoint.mul(scalar).encode();
   }
 
   /// Calculates the SHA-256 fingerprint for a public key blob (e.g. SHA256:abc...).
