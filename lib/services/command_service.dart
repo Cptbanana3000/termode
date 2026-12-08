@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter/services.dart';
 import 'command_catalog.dart';
 import 'virtual_filesystem.dart';
@@ -3508,6 +3509,43 @@ class CommandService {
           output: switchOutput,
           isError: switchOutput.contains('invalid'),
         );
+      case 'split-h':
+        final createdH = await TerminalSessionService().splitActivePane(
+          Axis.horizontal,
+        );
+        return CommandResult(
+          output: createdH != null
+              ? 'Split right: ${createdH.name} focused.'
+              : 'Unable to split pane.',
+          isError: createdH == null,
+        );
+      case 'split-v':
+        final createdV = await TerminalSessionService().splitActivePane(
+          Axis.vertical,
+        );
+        return CommandResult(
+          output: createdV != null
+              ? 'Split down: ${createdV.name} focused.'
+              : 'Unable to split pane.',
+          isError: createdV == null,
+        );
+      case 'pane-close':
+        final closed = TerminalSessionService().closeActivePane();
+        return CommandResult(
+          output: closed
+              ? 'Closed active pane. Focused: ${TerminalSessionService().activeSession.name}.'
+              : 'No pane to close.',
+          isError: !closed,
+        );
+      case 'pane-next':
+        TerminalSessionService().cyclePaneFocus();
+        return CommandResult(
+          output: 'Focused pane: ${TerminalSessionService().activeSession.name}.',
+        );
+      case 'pane-list':
+        return CommandResult(output: TerminalSessionService().panesOutput());
+      case 'tui-status':
+        return CommandResult(output: TerminalSessionService().tuiStatusOutput());
       case 'session-info':
         return CommandResult(output: TerminalSessionService().sessionInfo());
       case 'session-clear':

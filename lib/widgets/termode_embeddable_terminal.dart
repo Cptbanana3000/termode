@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../models/terminal_line.dart';
+import '../models/terminal_pane.dart';
 import '../models/terminal_session.dart';
 import '../services/pty_input_helper.dart';
 import '../services/settings_service.dart';
 import '../services/terminal_search_controller.dart';
 import '../services/terminal_session_service.dart';
 import 'extra_keyboard_row.dart';
+import 'terminal_pane_tree.dart';
 import 'terminal_search_bar.dart';
-import 'terminal_view.dart';
 
 /// Styling configuration for [TermodeEmbeddableTerminal].
 class TerminalThemeData {
@@ -73,11 +74,53 @@ class TermodeTerminalController extends ChangeNotifier {
   /// Whether the active session is currently rendering an alternate-screen TUI buffer.
   bool get isAlternateScreen => activeSession.ansiBuffer.isAlternateScreen;
 
+  /// Whether bracketed paste (`?2004h`) is active on the focused session.
+  bool get isBracketedPaste => activeSession.ansiBuffer.bracketedPasteMode;
+
+  /// Whether mouse reporting (`?1000..1006h`) is active on the focused session.
+  bool get isMouseReporting =>
+      activeSession.ansiBuffer.isMouseReportingEnabled;
+
+  /// Whether the active tab has more than one split pane.
+  bool get isSplit => _sessionService.isActiveTabSplit;
+
   /// All terminal sessions managed by the underlying session service.
   List<TerminalSession> get sessions => _sessionService.sessions;
 
+  /// Tab layouts managed by the underlying session service.
+  List<TerminalTabLayout> get tabs => _sessionService.tabs;
+
   /// Index of the currently active terminal session.
   int get activeSessionIndex => _sessionService.activeSessionIndex;
+
+  /// Splits the active pane along [axis] (`Axis.horizontal` = side-by-side).
+  Future<TerminalSession?> splitPane(Axis axis) async {
+    final created = await _sessionService.splitActivePane(axis);
+    notifyListeners();
+    return created;
+  }
+
+  /// Closes the pane matching [sessionId] (or the active pane if omitted).
+  bool closePane([String? sessionId]) {
+    final closed = sessionId == null
+        ? _sessionService.closeActivePane()
+        : _sessionService.closePane(sessionId);
+    notifyListeners();
+    return closed;
+  }
+
+  /// Focuses the pane matching [sessionId].
+  bool focusPane(String sessionId) {
+    final focused = _sessionService.focusPane(sessionId);
+    notifyListeners();
+    return focused;
+  }
+
+  /// Cycles focus to the next (or previous) pane in the active tab.
+  void nextPane({bool reverse = false}) {
+    _sessionService.cyclePaneFocus(reverse: reverse);
+    notifyListeners();
+  }
 
   void _notifyFromWidget() {
     notifyListeners();
@@ -245,9 +288,30 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   final TerminalSessionService _sessionService = TerminalSessionService();
   final PtyInputHelper _ptyInputHelper = PtyInputHelper();
   final TerminalSearchController _searchController = TerminalSearchController();
-  final ScrollController _scrollController = ScrollController();
+  final Map<String, ScrollController> _paneScrollControllers = {};
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
+
+  ScrollController _scrollControllerFor(String sessionId) {
+    return _paneScrollControllers.putIfAbsent(
+      sessionId,
+      ScrollController.new,
+    );
+  }
+
+  ScrollController get _scrollController => _sessionService.sessions.isNotEmpty
+      ? _scrollControllerFor(_sessionService.activeSession.id)
+      : _scrollControllerFor('_default');
+
+  void _pruneScrollControllers() {
+    final activeIds = _sessionService.sessions.map((s) => s.id).toSet();
+    final staleIds = _paneScrollControllers.keys
+        .where((id) => id != '_default' && !activeIds.contains(id))
+        .toList();
+    for (final id in staleIds) {
+      _paneScrollControllers.remove(id)?.dispose();
+    }
+  }
   bool _isCtrlActive = false;
   bool _isAltActive = false;
   String? _lastReportedCwd;
@@ -271,6 +335,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
   }
 
   void _onSessionChanged() {
+    _pruneScrollControllers();
     if (_sessionService.sessions.isNotEmpty) {
       final session = _sessionService.activeSession;
       _ptyInputHelper.syncControllerForMode(
@@ -318,7 +383,10 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
     _sessionService.removeListener(_onSessionChanged);
     _textController.removeListener(_onTextChanged);
     _searchController.dispose();
-    _scrollController.dispose();
+    for (final controller in _paneScrollControllers.values) {
+      controller.dispose();
+    }
+    _paneScrollControllers.clear();
     _textController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -417,14 +485,20 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                     event.position,
                     _focusNode,
                   ),
-                  child: TerminalView(
-                    lines: session.lines,
-                    scrollController: _scrollController,
-                    showInput: !session.isExecutingNativeCommand,
+                  child: TerminalPaneTree(
+                    node: _sessionService.activeTab.root,
+                    sessionService: _sessionService,
+                    isSplit: _sessionService.isActiveTabSplit,
+                    scrollControllerFor: _scrollControllerFor,
                     textController: _textController,
                     focusNode: _focusNode,
-                    prompt: _sessionService.currentPrompt,
                     searchController: _searchController,
+                    accentColor: widget.theme?.primaryColor ?? settings.primaryColor,
+                    backgroundColor: effectiveBg,
+                    fontFamily: widget.theme?.fontFamily ?? 'monospace',
+                    fontSize: widget.theme?.fontSize != null
+                        ? (widget.theme!.fontSize - 2).clamp(9.0, 14.0)
+                        : 11.0,
                     onSubmit: _handleCommandSubmit,
                   ),
                 ),
@@ -477,6 +551,9 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                   },
                   isRawModeActive: session.isRawInputMode,
                   isAlternateScreen: session.ansiBuffer.isAlternateScreen,
+                  isBracketedPaste: session.ansiBuffer.bracketedPasteMode,
+                  isApplicationCursorKeys:
+                      session.ansiBuffer.applicationCursorKeys,
                   onRawToggle: () {
                     _sessionService.toggleActiveRawInputMode();
                   },
@@ -498,6 +575,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
         ? (widget.theme!.fontSize - 1)
         : 12.0;
 
+    final tabs = _sessionService.tabs;
     return Container(
       height: 36,
       color: widget.theme?.backgroundColor ?? settings.backgroundColor,
@@ -506,13 +584,15 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
           Expanded(
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              itemCount: _sessionService.sessions.length,
+              itemCount: tabs.length,
               itemBuilder: (context, index) {
-                final s = _sessionService.sessions[index];
-                final isActive = index == _sessionService.activeSessionIndex;
+                final tab = tabs[index];
+                final s = _sessionService.getSession(tab.focusedSessionId) ??
+                    _sessionService.activeSession;
+                final isActive = index == _sessionService.activeTabIndex;
                 final subtitle = s.ptyTitle ?? s.cwdBasename;
                 return InkWell(
-                  onTap: () => _sessionService.setActiveSession(index),
+                  onTap: () => _sessionService.setActiveTab(index),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -536,7 +616,7 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                             children: [
                               Flexible(
                                 child: Text(
-                                  s.name,
+                                  tab.name,
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -568,10 +648,10 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                             ],
                           ),
                         ),
-                        if (_sessionService.sessions.length > 1) ...[
+                        if (tabs.length > 1) ...[
                           const SizedBox(width: 6),
                           GestureDetector(
-                            onTap: () => _sessionService.removeSession(index),
+                            onTap: () => _sessionService.closeTab(index),
                             child: Icon(
                               Icons.close,
                               size: 12,
@@ -585,6 +665,20 @@ class _TermodeEmbeddableTerminalState extends State<TermodeEmbeddableTerminal> {
                 );
               },
             ),
+          ),
+          IconButton(
+            icon: Icon(Icons.vertical_split, size: 15, color: textColor),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+            tooltip: 'Split Right',
+            onPressed: () => _sessionService.splitActivePane(Axis.horizontal),
+          ),
+          IconButton(
+            icon: Icon(Icons.horizontal_split, size: 15, color: textColor),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+            tooltip: 'Split Down',
+            onPressed: () => _sessionService.splitActivePane(Axis.vertical),
           ),
           IconButton(
             icon: Icon(Icons.add, size: 16, color: textColor),

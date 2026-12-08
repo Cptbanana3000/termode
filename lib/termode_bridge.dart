@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/painting.dart';
+
 import 'models/terminal_session.dart';
 import 'services/command_service.dart';
 import 'services/dev_server_service.dart';
@@ -321,6 +323,28 @@ class TermodeEngine {
   /// Active terminal session's OSC 0/2 window title, if set by the running program.
   String? get activePtyTitle => activeSession.ptyTitle;
 
+  /// Splits the active pane along [axis] (`Axis.horizontal` = side-by-side).
+  Future<TerminalSession?> splitPane(Axis axis) =>
+      sessions.splitActivePane(axis);
+
+  /// Closes the pane matching [sessionId] (or the active pane if omitted).
+  bool closePane([String? sessionId]) => sessionId == null
+      ? sessions.closeActivePane()
+      : sessions.closePane(sessionId);
+
+  /// Returns a diagnostic snapshot of active TUI modes on the focused session.
+  Map<String, dynamic> tuiStatus() {
+    final buf = activeSession.ansiBuffer;
+    return {
+      'alternateScreen': buf.isAlternateScreen,
+      'bracketedPaste': buf.bracketedPasteMode,
+      'applicationCursorKeys': buf.applicationCursorKeys,
+      'mouseTrackingMode': buf.mouseTrackingMode.name,
+      'sgrMouse': buf.sgrMouseMode,
+      'focusEvents': buf.focusEventMode,
+    };
+  }
+
   /// Queries the live PTY process working directory and syncs session state.
   Future<String?> syncWorkingDirectory({TerminalSession? session}) {
     return sessions.syncPtyCwd(session ?? activeSession);
@@ -343,7 +367,7 @@ class TermodeEngine {
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.92',
+      'engineMilestone': 'v0.93',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,

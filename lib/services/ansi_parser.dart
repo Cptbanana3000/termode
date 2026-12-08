@@ -285,9 +285,39 @@ class AnsiParser {
         }
       } else if (mode == 25) {
         buffer.setCursorVisible(enable);
+      } else if (mode == 2004) {
+        buffer.setBracketedPasteMode(enable);
+      } else if (mode == 1) {
+        buffer.setApplicationCursorKeys(enable);
+      } else if (mode == 1006) {
+        buffer.setSgrMouseMode(enable);
+      } else if (mode == 1004) {
+        buffer.setFocusEventMode(enable);
+      } else if (mode == 9) {
+        if (enable) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.x10);
+        } else if (buffer.mouseTrackingMode == MouseTrackingMode.x10) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.none);
+        }
+      } else if (mode == 1000) {
+        if (enable) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.normal);
+        } else if (buffer.mouseTrackingMode == MouseTrackingMode.normal) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.none);
+        }
+      } else if (mode == 1002) {
+        if (enable) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.buttonEvent);
+        } else if (buffer.mouseTrackingMode == MouseTrackingMode.buttonEvent) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.none);
+        }
+      } else if (mode == 1003) {
+        if (enable) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.anyEvent);
+        } else if (buffer.mouseTrackingMode == MouseTrackingMode.anyEvent) {
+          buffer.setMouseTrackingMode(MouseTrackingMode.none);
+        }
       }
-      // Modes like 2004 (bracketed paste), 1 (DECCKM), 1000..1006 (mouse),
-      // 12 (cursor blink) are intentionally consumed cleanly.
     }
   }
 

@@ -8,7 +8,7 @@ import '../services/dev_server_service.dart';
 import '../services/port_monitor_service.dart';
 import '../services/terminal_search_controller.dart';
 import '../widgets/terminal_search_bar.dart';
-import '../widgets/terminal_view.dart';
+import '../widgets/terminal_pane_tree.dart';
 import '../widgets/extra_keyboard_row.dart';
 import '../widgets/file_explorer_drawer.dart';
 import '../widgets/dev_preview_sheet.dart';
@@ -29,11 +29,32 @@ class _TerminalScreenState extends State<TerminalScreen> {
   final TerminalSessionService _sessionService = TerminalSessionService();
   final PtyInputHelper _ptyInputHelper = PtyInputHelper();
   final TerminalSearchController _searchController = TerminalSearchController();
-  final ScrollController _scrollController = ScrollController();
+  final Map<String, ScrollController> _paneScrollControllers = {};
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _isCtrlActive = false;
   bool _isAltActive = false;
+
+  ScrollController _scrollControllerFor(String sessionId) {
+    return _paneScrollControllers.putIfAbsent(
+      sessionId,
+      ScrollController.new,
+    );
+  }
+
+  ScrollController get _scrollController => _sessionService.sessions.isNotEmpty
+      ? _scrollControllerFor(_sessionService.activeSession.id)
+      : _scrollControllerFor('_default');
+
+  void _pruneScrollControllers() {
+    final activeIds = _sessionService.sessions.map((s) => s.id).toSet();
+    final staleIds = _paneScrollControllers.keys
+        .where((id) => id != '_default' && !activeIds.contains(id))
+        .toList();
+    for (final id in staleIds) {
+      _paneScrollControllers.remove(id)?.dispose();
+    }
+  }
 
   @override
   void initState() {
@@ -46,6 +67,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   void _onSessionChanged() {
+    _pruneScrollControllers();
     if (_sessionService.sessions.isNotEmpty) {
       _ptyInputHelper.syncControllerForMode(
         _textController,
@@ -248,7 +270,10 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _textController.removeListener(_onTextChanged);
     _searchController.dispose();
     _sessionService.dispose();
-    _scrollController.dispose();
+    for (final controller in _paneScrollControllers.values) {
+      controller.dispose();
+    }
+    _paneScrollControllers.clear();
     _textController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -277,10 +302,33 @@ class _TerminalScreenState extends State<TerminalScreen> {
     _focusNode.onKeyEvent = (FocusNode node, KeyEvent event) {
       if (event is KeyDownEvent &&
           HardwareKeyboard.instance.isControlPressed &&
-          HardwareKeyboard.instance.isShiftPressed &&
-          event.logicalKey == LogicalKeyboardKey.keyF) {
-        _searchController.toggle();
-        return KeyEventResult.handled;
+          HardwareKeyboard.instance.isShiftPressed) {
+        if (event.logicalKey == LogicalKeyboardKey.keyF) {
+          _searchController.toggle();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.keyD) {
+          _sessionService.splitActivePane(Axis.horizontal);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.keyE) {
+          _sessionService.splitActivePane(Axis.vertical);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.keyW &&
+            _sessionService.isActiveTabSplit) {
+          _sessionService.closeActivePane();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.keyO ||
+            event.logicalKey == LogicalKeyboardKey.arrowRight) {
+          _sessionService.cyclePaneFocus();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+          _sessionService.cyclePaneFocus(reverse: true);
+          return KeyEventResult.handled;
+        }
       }
       return _ptyInputHelper.handleKeyEvent(
         event: event,
@@ -341,6 +389,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   }
 
   Widget _buildTabBar(BuildContext context, SettingsService settings) {
+    final tabs = _sessionService.tabs;
     return Container(
       color: const Color(0xFF1E1E1E),
       height: 42,
@@ -349,10 +398,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
           Expanded(
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              itemCount: _sessionService.sessions.length,
+              itemCount: tabs.length,
               itemBuilder: (context, index) {
-                final session = _sessionService.sessions[index];
-                final isActive = index == _sessionService.activeSessionIndex;
+                final tab = tabs[index];
+                final session = _sessionService.getSession(tab.focusedSessionId) ??
+                    _sessionService.activeSession;
+                final isActive = index == _sessionService.activeTabIndex;
                 final badgeText = session.isPtyInteractionActive
                     ? 'REAL PTY'
                     : (session.isRealPtyActive ? 'PTY RUNNING' : 'NORMAL');
@@ -374,7 +425,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
 
                 return GestureDetector(
                   onTap: () {
-                    _sessionService.setActiveSession(index);
+                    _sessionService.setActiveTab(index);
                     _scrollToBottom();
                   },
                   child: Container(
@@ -403,7 +454,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             children: [
                               Flexible(
                                 child: Text(
-                                  session.name,
+                                  tab.name,
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -441,6 +492,31 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ],
                           ),
                         ),
+                        if (tab.isSplit) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.16),
+                              ),
+                            ),
+                            child: Text(
+                              '${tab.sessionIds.length}P',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 8,
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -468,11 +544,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ),
                           ),
                         ),
-                        if (_sessionService.sessions.length > 1) ...[
+                        if (tabs.length > 1) ...[
                           const SizedBox(width: 8),
                           GestureDetector(
                             onTap: () {
-                              _sessionService.removeSession(index);
+                              _sessionService.closeTab(index);
                             },
                             child: Icon(
                               Icons.close,
@@ -487,6 +563,26 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 );
               },
             ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.vertical_split, color: Colors.white70, size: 18),
+            onPressed: () {
+              _sessionService.splitActivePane(Axis.horizontal);
+              _focusNode.requestFocus();
+            },
+            tooltip: 'Split Right',
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+          ),
+          IconButton(
+            icon: const Icon(Icons.horizontal_split, color: Colors.white70, size: 18),
+            onPressed: () {
+              _sessionService.splitActivePane(Axis.vertical);
+              _focusNode.requestFocus();
+            },
+            tooltip: 'Split Down',
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
           ),
           IconButton(
             icon: const Icon(Icons.add, color: Colors.white, size: 20),
@@ -904,16 +1000,16 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               event.position,
                               _focusNode,
                             ),
-                            child: TerminalView(
-                              lines: _sessionService.lines,
-                              scrollController: _scrollController,
-                              showInput: !_sessionService
-                                  .activeSession
-                                  .isExecutingNativeCommand,
+                            child: TerminalPaneTree(
+                              node: _sessionService.activeTab.root,
+                              sessionService: _sessionService,
+                              isSplit: _sessionService.isActiveTabSplit,
+                              scrollControllerFor: _scrollControllerFor,
                               textController: _textController,
                               focusNode: _focusNode,
-                              prompt: _sessionService.currentPrompt,
                               searchController: _searchController,
+                              accentColor: settings.primaryColor,
+                              backgroundColor: settings.backgroundColor,
                               onSubmit: (val) {
                                 _ptyInputHelper.handleSubmit(
                                   value: val,
@@ -1018,6 +1114,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
                               .activeSession
                               .ansiBuffer
                               .isAlternateScreen,
+                          isBracketedPaste: _sessionService
+                              .activeSession
+                              .ansiBuffer
+                              .bracketedPasteMode,
+                          isApplicationCursorKeys: _sessionService
+                              .activeSession
+                              .ansiBuffer
+                              .applicationCursorKeys,
                           onRawToggle: () {
                             _sessionService.toggleActiveRawInputMode();
                           },

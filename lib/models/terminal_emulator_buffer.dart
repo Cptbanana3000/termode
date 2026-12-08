@@ -1,6 +1,15 @@
 import 'terminal_cell.dart';
 import 'terminal_style.dart';
 
+/// Active terminal mouse tracking mode requested via DEC private modes.
+enum MouseTrackingMode {
+  none,
+  x10,
+  normal,
+  buttonEvent,
+  anyEvent,
+}
+
 class TerminalEmulatorBuffer {
   int cols;
   int visibleRows;
@@ -12,6 +21,11 @@ class TerminalEmulatorBuffer {
   TerminalStyle _currentStyle = const TerminalStyle();
   bool _cursorVisible = true;
   bool _isAlternateScreen = false;
+  bool _bracketedPasteMode = false;
+  bool _applicationCursorKeys = false;
+  bool _sgrMouseMode = false;
+  bool _focusEventMode = false;
+  MouseTrackingMode _mouseTrackingMode = MouseTrackingMode.none;
 
   // Scroll region offsets relative to viewportStart (0-based, inclusive)
   int _scrollTopOffset = 0;
@@ -118,6 +132,13 @@ class TerminalEmulatorBuffer {
   int get cursorY => _cursorY;
   bool get cursorVisible => _cursorVisible;
   bool get isAlternateScreen => _isAlternateScreen;
+  bool get bracketedPasteMode => _bracketedPasteMode;
+  bool get applicationCursorKeys => _applicationCursorKeys;
+  bool get sgrMouseMode => _sgrMouseMode;
+  bool get focusEventMode => _focusEventMode;
+  MouseTrackingMode get mouseTrackingMode => _mouseTrackingMode;
+  bool get isMouseReportingEnabled =>
+      _mouseTrackingMode != MouseTrackingMode.none;
   TerminalStyle get currentStyle => _currentStyle;
   List<List<TerminalCell>> get rows => _rows;
 
@@ -142,6 +163,86 @@ class TerminalEmulatorBuffer {
 
   void setCursorVisible(bool visible) {
     _cursorVisible = visible;
+  }
+
+  void setBracketedPasteMode(bool enabled) {
+    _bracketedPasteMode = enabled;
+  }
+
+  void setApplicationCursorKeys(bool enabled) {
+    _applicationCursorKeys = enabled;
+  }
+
+  void setSgrMouseMode(bool enabled) {
+    _sgrMouseMode = enabled;
+  }
+
+  void setFocusEventMode(bool enabled) {
+    _focusEventMode = enabled;
+  }
+
+  void setMouseTrackingMode(MouseTrackingMode mode) {
+    _mouseTrackingMode = mode;
+  }
+
+  /// Resets all TUI protocol modes (bracketed paste, DECCKM, mouse, focus).
+  void resetTuiModes() {
+    _bracketedPasteMode = false;
+    _applicationCursorKeys = false;
+    _sgrMouseMode = false;
+    _focusEventMode = false;
+    _mouseTrackingMode = MouseTrackingMode.none;
+  }
+
+  /// Strips embedded bracket markers from [text] and wraps it in
+  /// `ESC[200~...ESC[201~`.
+  static String wrapBracketedPaste(String text) {
+    final sanitized = text
+        .replaceAll('\u001B[201~', '')
+        .replaceAll('\u001B[200~', '');
+    return '\u001B[200~$sanitized\u001B[201~';
+  }
+
+  /// Wraps [text] in bracketed paste markers (`ESC[200~...ESC[201~`) when
+  /// DECSET 2004 is active, stripping embedded bracket markers to avoid spoofing.
+  String formatPastePayload(String text) {
+    if (!_bracketedPasteMode) return text;
+    return wrapBracketedPaste(text);
+  }
+
+  /// Encodes a mouse/touch pointer event using SGR (`?1006h`) or legacy X10/VT200
+  /// format depending on the active terminal mouse modes.
+  ///
+  /// [col] and [row] are 0-based viewport coordinates; [button] follows X10
+  /// button codes (0=left, 1=middle, 2=right, 3=release, 64=wheelUp, 65=wheelDown).
+  String encodeMouseEvent({
+    required int button,
+    required int col,
+    required int row,
+    required bool pressed,
+    bool motion = false,
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
+    final cx = (col + 1).clamp(1, cols);
+    final cy = (row + 1).clamp(1, visibleRows);
+    int cb = button;
+    if (motion) cb |= 32;
+    if (shift) cb |= 4;
+    if (alt) cb |= 8;
+    if (ctrl) cb |= 16;
+
+    if (_sgrMouseMode) {
+      final suffix = pressed ? 'M' : 'm';
+      return '\u001B[<$cb;$cx;$cy$suffix';
+    }
+
+    final legacyCb = pressed ? cb : (3 | (cb & 28));
+    final bChar = String.fromCharCode(32 + legacyCb.clamp(0, 95));
+    final xChar = String.fromCharCode(32 + cx.clamp(1, 223));
+    final yChar = String.fromCharCode(32 + cy.clamp(1, 223));
+    return '\u001B[M$bChar$xChar$yChar';
   }
 
   void saveCursor() {
@@ -262,6 +363,7 @@ class TerminalEmulatorBuffer {
     _scrollBottomOffset = null;
     _cursorVisible = true;
     _currentStyle = const TerminalStyle();
+    resetTuiModes();
     clearScreen();
   }
 

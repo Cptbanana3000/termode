@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../models/terminal_emulator_buffer.dart';
 import '../services/terminal_session_service.dart';
 
 class ExtraKeyboardRow extends StatefulWidget {
@@ -19,6 +20,8 @@ class ExtraKeyboardRow extends StatefulWidget {
   final bool isRawModeActive;
   final VoidCallback? onRawToggle;
   final bool isAlternateScreen;
+  final bool isBracketedPaste;
+  final bool isApplicationCursorKeys;
   final ValueChanged<String>? onSendRawPtyInput;
 
   const ExtraKeyboardRow({
@@ -39,6 +42,8 @@ class ExtraKeyboardRow extends StatefulWidget {
     this.isRawModeActive = false,
     this.onRawToggle,
     this.isAlternateScreen = false,
+    this.isBracketedPaste = false,
+    this.isApplicationCursorKeys = false,
     this.onSendRawPtyInput,
   });
 
@@ -122,8 +127,18 @@ class _ExtraKeyboardRowState extends State<ExtraKeyboardRow> {
       return;
     }
     if (widget.isPtyInteractionActive &&
-        (widget.isRawModeActive || widget.isAlternateScreen)) {
-      widget.onSendRawPtyInput?.call(text);
+        (widget.isRawModeActive ||
+            widget.isAlternateScreen ||
+            widget.isBracketedPaste)) {
+      final sessionService = TerminalSessionService();
+      final payload = widget.isBracketedPaste
+          ? TerminalEmulatorBuffer.wrapBracketedPaste(text)
+          : sessionService.formatPasteForActiveSession(text);
+      if (widget.onSendRawPtyInput != null) {
+        widget.onSendRawPtyInput!(payload);
+      } else {
+        await sessionService.sendRawRealPtyInput(payload);
+      }
       return;
     }
     _insertText(text);
@@ -288,7 +303,9 @@ class _ExtraKeyboardRowState extends State<ExtraKeyboardRow> {
               }),
               _buildButton(context, 'HOME', () {
                 if (widget.isPtyInteractionActive) {
-                  widget.onSendRawPtyInput?.call('\u001B[H');
+                  widget.onSendRawPtyInput?.call(
+                    widget.isApplicationCursorKeys ? '\u001BOH' : '\u001B[H',
+                  );
                 } else {
                   widget.controller.selection =
                       const TextSelection.collapsed(offset: 0);
@@ -296,7 +313,9 @@ class _ExtraKeyboardRowState extends State<ExtraKeyboardRow> {
               }),
               _buildButton(context, 'END', () {
                 if (widget.isPtyInteractionActive) {
-                  widget.onSendRawPtyInput?.call('\u001B[F');
+                  widget.onSendRawPtyInput?.call(
+                    widget.isApplicationCursorKeys ? '\u001BOF' : '\u001B[F',
+                  );
                 } else {
                   widget.controller.selection = TextSelection.collapsed(
                     offset: widget.controller.text.length,
@@ -337,28 +356,36 @@ class _ExtraKeyboardRowState extends State<ExtraKeyboardRow> {
               }),
               _buildButton(context, 'UP', () {
                 if (widget.isPtyInteractionActive) {
-                  widget.onSendRawPtyInput?.call('\u001B[A');
+                  widget.onSendRawPtyInput?.call(
+                    widget.isApplicationCursorKeys ? '\u001BOA' : '\u001B[A',
+                  );
                 } else {
                   widget.onHistoryUp();
                 }
               }),
               _buildButton(context, 'DN', () {
                 if (widget.isPtyInteractionActive) {
-                  widget.onSendRawPtyInput?.call('\u001B[B');
+                  widget.onSendRawPtyInput?.call(
+                    widget.isApplicationCursorKeys ? '\u001BOB' : '\u001B[B',
+                  );
                 } else {
                   widget.onHistoryDown();
                 }
               }),
               _buildButton(context, 'LT', () {
                 if (widget.isPtyInteractionActive) {
-                  widget.onSendRawPtyInput?.call('\u001B[D');
+                  widget.onSendRawPtyInput?.call(
+                    widget.isApplicationCursorKeys ? '\u001BOD' : '\u001B[D',
+                  );
                 } else {
                   _moveCursorLeft();
                 }
               }),
               _buildButton(context, 'RT', () {
                 if (widget.isPtyInteractionActive) {
-                  widget.onSendRawPtyInput?.call('\u001B[C');
+                  widget.onSendRawPtyInput?.call(
+                    widget.isApplicationCursorKeys ? '\u001BOC' : '\u001B[C',
+                  );
                 } else {
                   _moveCursorRight();
                 }

@@ -154,6 +154,12 @@ class PtyInputHelper {
         return;
       }
 
+      if (payload.contains('\n') && session.ansiBuffer.bracketedPasteMode) {
+        sessionService.sendPasteToRealPty(payload);
+        _restoreRawSentinel(controller);
+        return;
+      }
+
       if (isCtrlActive || isAltActive) {
         final chars = payload.characters.toList();
         _sendModifiedChar(
@@ -211,8 +217,21 @@ class PtyInputHelper {
     final isRawActive = session.effectiveRawInput;
     final hwCtrl = HardwareKeyboard.instance.isControlPressed;
     final hwAlt = HardwareKeyboard.instance.isAltPressed;
+    final hwShift = HardwareKeyboard.instance.isShiftPressed;
     final ctrl = hwCtrl || isCtrlActive;
     final alt = hwAlt || isAltActive;
+
+    if (hwCtrl && hwShift && key == LogicalKeyboardKey.keyV) {
+      Clipboard.getData(Clipboard.kTextPlain).then((data) {
+        final clip = data?.text ?? '';
+        if (clip.isEmpty) return;
+        final err = sessionService.handlePasteText(clip);
+        if (err.isEmpty) {
+          sessionService.sendPasteToRealPty(clip);
+        }
+      });
+      return KeyEventResult.handled;
+    }
 
     if (ctrl) {
       if (key == LogicalKeyboardKey.keyC) {
@@ -282,28 +301,29 @@ class PtyInputHelper {
       sessionService.sendRawRealPtyInput(fnSeq);
       return KeyEventResult.handled;
     }
+    final appCursor = session.ansiBuffer.applicationCursorKeys;
     if (key == LogicalKeyboardKey.arrowUp) {
-      sessionService.sendRawRealPtyInput('\u001B[A');
+      sessionService.sendRawRealPtyInput(appCursor ? '\u001BOA' : '\u001B[A');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      sessionService.sendRawRealPtyInput('\u001B[B');
+      sessionService.sendRawRealPtyInput(appCursor ? '\u001BOB' : '\u001B[B');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
-      sessionService.sendRawRealPtyInput('\u001B[D');
+      sessionService.sendRawRealPtyInput(appCursor ? '\u001BOD' : '\u001B[D');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
-      sessionService.sendRawRealPtyInput('\u001B[C');
+      sessionService.sendRawRealPtyInput(appCursor ? '\u001BOC' : '\u001B[C');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.home) {
-      sessionService.sendRawRealPtyInput('\u001B[H');
+      sessionService.sendRawRealPtyInput(appCursor ? '\u001BOH' : '\u001B[H');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.end) {
-      sessionService.sendRawRealPtyInput('\u001B[F');
+      sessionService.sendRawRealPtyInput(appCursor ? '\u001BOF' : '\u001B[F');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.pageUp) {

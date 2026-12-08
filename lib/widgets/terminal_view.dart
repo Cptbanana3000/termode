@@ -1,5 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../models/terminal_emulator_buffer.dart';
 import '../models/terminal_line.dart';
+import '../models/terminal_session.dart';
 import '../services/settings_service.dart';
 
 import '../models/terminal_cell.dart';
@@ -17,6 +21,9 @@ class TerminalView extends StatefulWidget {
   final String prompt;
   final ValueChanged<String> onSubmit;
   final TerminalSearchController? searchController;
+  final TerminalSession? session;
+  final bool isFocused;
+  final VoidCallback? onFocusRequested;
 
   const TerminalView({
     super.key,
@@ -28,6 +35,9 @@ class TerminalView extends StatefulWidget {
     required this.prompt,
     required this.onSubmit,
     this.searchController,
+    this.session,
+    this.isFocused = true,
+    this.onFocusRequested,
   });
 
   @override
@@ -40,6 +50,14 @@ class _TerminalViewState extends State<TerminalView> {
   bool _wasAltScreen = false;
   bool _showJumpToBottom = false;
   TerminalSearchMatch? _lastScrolledMatch;
+  double _lastCharWidth = 8.4;
+  double _lastRowHeight = 20.0;
+  int _lastCols = 80;
+  int _lastRows = 24;
+  int? _activeMouseButton;
+  int? _lastMouseCol;
+  int? _lastMouseRow;
+  double _touchScrollAccum = 0.0;
 
   @override
   void initState() {
@@ -187,7 +205,219 @@ class _TerminalViewState extends State<TerminalView> {
     return result;
   }
 
-  Widget _buildPtyTextField(TextStyle baseStyle) {
+  TerminalSession? _resolveSession(TerminalSessionService sessionService) {
+    if (widget.session != null) return widget.session;
+    return sessionService.sessions.isNotEmpty
+        ? sessionService.activeSession
+        : null;
+  }
+
+  (int col, int row) _cellFromLocalPosition(Offset localPosition) {
+    final col = ((localPosition.dx - 6.0) / _lastCharWidth)
+        .floor()
+        .clamp(0, _lastCols - 1);
+    final row = ((localPosition.dy - 4.0) / _lastRowHeight)
+        .floor()
+        .clamp(0, _lastRows - 1);
+    return (col, row);
+  }
+
+  int _mouseButtonCode(int buttons) {
+    if ((buttons & kSecondaryMouseButton) != 0) return 2;
+    if ((buttons & kMiddleMouseButton) != 0) return 1;
+    return 0;
+  }
+
+  void _sendMouseSequence(
+    TerminalSession session,
+    TerminalSessionService sessionService,
+    String seq,
+  ) {
+    if (seq.isEmpty) return;
+    sessionService.sendRawRealPtyInputForSession(session.id, seq);
+  }
+
+  void _handleMousePointerDown(
+    PointerDownEvent event,
+    TerminalSession? session,
+    TerminalSessionService sessionService,
+  ) {
+    widget.onFocusRequested?.call();
+    if (session == null) return;
+    final buf = session.ansiBuffer;
+    if (!session.isPtyInteractionActive || !buf.isMouseReportingEnabled) {
+      return;
+    }
+    final (col, row) = _cellFromLocalPosition(event.localPosition);
+    final btn = _mouseButtonCode(event.buttons);
+    _activeMouseButton = btn;
+    _lastMouseCol = col;
+    _lastMouseRow = row;
+    _touchScrollAccum = 0.0;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final alt = HardwareKeyboard.instance.isAltPressed;
+    final ctrl = HardwareKeyboard.instance.isControlPressed;
+    _sendMouseSequence(
+      session,
+      sessionService,
+      buf.encodeMouseEvent(
+        button: btn,
+        col: col,
+        row: row,
+        pressed: true,
+        shift: shift,
+        alt: alt,
+        ctrl: ctrl,
+      ),
+    );
+  }
+
+  void _handleMousePointerMove(
+    PointerMoveEvent event,
+    TerminalSession? session,
+    TerminalSessionService sessionService,
+  ) {
+    if (session == null) return;
+    final buf = session.ansiBuffer;
+    if (!session.isPtyInteractionActive || !buf.isMouseReportingEnabled) {
+      return;
+    }
+    final (col, row) = _cellFromLocalPosition(event.localPosition);
+    final mode = buf.mouseTrackingMode;
+    if (mode == MouseTrackingMode.buttonEvent ||
+        mode == MouseTrackingMode.anyEvent) {
+      if (_lastMouseCol == col && _lastMouseRow == row) return;
+      _lastMouseCol = col;
+      _lastMouseRow = row;
+      _sendMouseSequence(
+        session,
+        sessionService,
+        buf.encodeMouseEvent(
+          button: _activeMouseButton ?? 0,
+          col: col,
+          row: row,
+          pressed: true,
+          motion: true,
+          shift: HardwareKeyboard.instance.isShiftPressed,
+          alt: HardwareKeyboard.instance.isAltPressed,
+          ctrl: HardwareKeyboard.instance.isControlPressed,
+        ),
+      );
+      return;
+    }
+
+    if (event.kind == PointerDeviceKind.touch && buf.isAlternateScreen) {
+      _touchScrollAccum += event.delta.dy;
+      while (_touchScrollAccum.abs() >= _lastRowHeight) {
+        final wheelUp = _touchScrollAccum > 0;
+        _touchScrollAccum += wheelUp ? -_lastRowHeight : _lastRowHeight;
+        _sendMouseSequence(
+          session,
+          sessionService,
+          buf.encodeMouseEvent(
+            button: wheelUp ? 64 : 65,
+            col: col,
+            row: row,
+            pressed: true,
+          ),
+        );
+      }
+    }
+  }
+
+  void _handleMousePointerUp(
+    PointerUpEvent event,
+    TerminalSession? session,
+    TerminalSessionService sessionService,
+  ) {
+    if (session == null) return;
+    final buf = session.ansiBuffer;
+    if (!session.isPtyInteractionActive || !buf.isMouseReportingEnabled) {
+      _activeMouseButton = null;
+      return;
+    }
+    final btn = _activeMouseButton ?? 0;
+    _activeMouseButton = null;
+    _lastMouseCol = null;
+    _lastMouseRow = null;
+    if (buf.mouseTrackingMode == MouseTrackingMode.x10) {
+      return;
+    }
+    final (col, row) = _cellFromLocalPosition(event.localPosition);
+    _sendMouseSequence(
+      session,
+      sessionService,
+      buf.encodeMouseEvent(
+        button: btn,
+        col: col,
+        row: row,
+        pressed: false,
+        shift: HardwareKeyboard.instance.isShiftPressed,
+        alt: HardwareKeyboard.instance.isAltPressed,
+        ctrl: HardwareKeyboard.instance.isControlPressed,
+      ),
+    );
+  }
+
+  void _handleMousePointerHover(
+    PointerHoverEvent event,
+    TerminalSession? session,
+    TerminalSessionService sessionService,
+  ) {
+    if (session == null) return;
+    final buf = session.ansiBuffer;
+    if (!session.isPtyInteractionActive ||
+        buf.mouseTrackingMode != MouseTrackingMode.anyEvent) {
+      return;
+    }
+    final (col, row) = _cellFromLocalPosition(event.localPosition);
+    if (_lastMouseCol == col && _lastMouseRow == row) return;
+    _lastMouseCol = col;
+    _lastMouseRow = row;
+    _sendMouseSequence(
+      session,
+      sessionService,
+      buf.encodeMouseEvent(
+        button: 3,
+        col: col,
+        row: row,
+        pressed: true,
+        motion: true,
+      ),
+    );
+  }
+
+  void _handleMousePointerSignal(
+    PointerSignalEvent event,
+    TerminalSession? session,
+    TerminalSessionService sessionService,
+  ) {
+    if (event is! PointerScrollEvent || session == null) return;
+    final buf = session.ansiBuffer;
+    if (!session.isPtyInteractionActive || !buf.isMouseReportingEnabled) {
+      return;
+    }
+    final (col, row) = _cellFromLocalPosition(event.localPosition);
+    final button = event.scrollDelta.dy < 0 ? 64 : 65;
+    _sendMouseSequence(
+      session,
+      sessionService,
+      buf.encodeMouseEvent(
+        button: button,
+        col: col,
+        row: row,
+        pressed: true,
+        shift: HardwareKeyboard.instance.isShiftPressed,
+        alt: HardwareKeyboard.instance.isAltPressed,
+        ctrl: HardwareKeyboard.instance.isControlPressed,
+      ),
+    );
+  }
+
+  Widget _buildPtyTextField(
+    TextStyle baseStyle,
+    TerminalSession? targetSession,
+  ) {
     return KeyedSubtree(
       key: _ptyInputKey,
       child: TextField(
@@ -205,9 +435,7 @@ class _TerminalViewState extends State<TerminalView> {
         textInputAction: TextInputAction.send,
         onEditingComplete: () {},
         onSubmitted: (value) {
-          final sessionService = TerminalSessionService();
-          final isRawActive = sessionService.sessions.isNotEmpty &&
-              sessionService.activeSession.effectiveRawInput;
+          final isRawActive = targetSession?.effectiveRawInput ?? false;
           widget.onSubmit(value);
           if (!isRawActive) {
             widget.textController.clear();
@@ -320,9 +548,8 @@ class _TerminalViewState extends State<TerminalView> {
 
         final useAnsi = settings.enableAnsiRenderer;
         final sessionService = TerminalSessionService();
-        final ansiBuffer = sessionService.sessions.isNotEmpty
-            ? sessionService.activeSession.ansiBuffer
-            : null;
+        final targetSession = _resolveSession(sessionService);
+        final ansiBuffer = targetSession?.ansiBuffer;
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -346,13 +573,26 @@ class _TerminalViewState extends State<TerminalView> {
                   4.0;
               final cols = (availableWidth / charWidth).floor().clamp(20, 400);
               final rows = (availableHeight / rowHeight).floor().clamp(8, 200);
+              _lastCharWidth = charWidth;
+              _lastRowHeight = rowHeight;
+              _lastCols = cols;
+              _lastRows = rows;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                sessionService.notifyViewportSize(cols, rows);
+                if (widget.session != null) {
+                  sessionService.resizeRealPty(widget.session!.id, cols, rows);
+                } else {
+                  sessionService.notifyViewportSize(cols, rows);
+                }
               });
             }
 
             final isAltScreen =
                 useAnsi && ansiBuffer != null && ansiBuffer.isAlternateScreen;
+            final isMouseReporting =
+                targetSession != null &&
+                targetSession.isPtyInteractionActive &&
+                ansiBuffer != null &&
+                ansiBuffer.isMouseReportingEnabled;
             if (_wasAltScreen && !isAltScreen) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (widget.scrollController.hasClients) {
@@ -368,59 +608,80 @@ class _TerminalViewState extends State<TerminalView> {
               final viewportStart = ansiBuffer.viewportStart;
               final visibleRows = ansiBuffer.rows.sublist(viewportStart);
               final cursorRowInViewport = ansiBuffer.cursorY - viewportStart;
-              return GestureDetector(
+              return Listener(
                 behavior: HitTestBehavior.translucent,
-                onTap: () => widget.focusNode.requestFocus(),
-                child: Container(
-                  color: settings.backgroundColor,
-                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                  child: Stack(
-                    children: [
-                      ListView.builder(
-                        primary: false,
-                        itemCount: visibleRows.length,
-                        itemBuilder: (context, index) {
-                          final row = visibleRows[index];
-                          int lastNonSpace = row.length - 1;
-                          while (lastNonSpace >= 0 &&
-                              row[lastNonSpace].char == ' ' &&
-                              row[lastNonSpace].style.backgroundColor == null &&
-                              !row[lastNonSpace].style.inverse) {
-                            lastNonSpace--;
-                          }
-                          final cursorCol =
-                              ansiBuffer.cursorVisible &&
-                                  index == cursorRowInViewport
-                              ? ansiBuffer.cursorX
-                              : null;
-                          final maxCell = cursorCol != null
-                              ? (cursorCol > lastNonSpace
-                                    ? cursorCol
-                                    : lastNonSpace)
-                              : lastNonSpace;
-                          final endIndex = (maxCell + 1).clamp(0, row.length);
-                          final visibleCells = endIndex > 0
-                              ? row.sublist(0, endIndex)
-                              : <TerminalCell>[];
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2.0),
-                            child: _buildAnsiRowText(
-                              visibleCells,
-                              baseStyle,
-                              settings,
-                              cursorCol: cursorCol,
-                            ),
-                          );
-                        },
-                      ),
-                      if (widget.showInput)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: _buildPtyTextField(baseStyle),
+                onPointerDown: (event) =>
+                    _handleMousePointerDown(event, targetSession, sessionService),
+                onPointerMove: (event) =>
+                    _handleMousePointerMove(event, targetSession, sessionService),
+                onPointerUp: (event) =>
+                    _handleMousePointerUp(event, targetSession, sessionService),
+                onPointerCancel: (_) => _activeMouseButton = null,
+                onPointerHover: (event) =>
+                    _handleMousePointerHover(event, targetSession, sessionService),
+                onPointerSignal: (event) =>
+                    _handleMousePointerSignal(event, targetSession, sessionService),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () {
+                    widget.onFocusRequested?.call();
+                    widget.focusNode.requestFocus();
+                  },
+                  child: Container(
+                    color: settings.backgroundColor,
+                    padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                    child: Stack(
+                      children: [
+                        ListView.builder(
+                          primary: false,
+                          physics: isMouseReporting
+                              ? const NeverScrollableScrollPhysics()
+                              : null,
+                          itemCount: visibleRows.length,
+                          itemBuilder: (context, index) {
+                            final row = visibleRows[index];
+                            int lastNonSpace = row.length - 1;
+                            while (lastNonSpace >= 0 &&
+                                row[lastNonSpace].char == ' ' &&
+                                row[lastNonSpace].style.backgroundColor == null &&
+                                !row[lastNonSpace].style.inverse) {
+                              lastNonSpace--;
+                            }
+                            final cursorCol =
+                                widget.isFocused &&
+                                    ansiBuffer.cursorVisible &&
+                                    index == cursorRowInViewport
+                                ? ansiBuffer.cursorX
+                                : null;
+                            final maxCell = cursorCol != null
+                                ? (cursorCol > lastNonSpace
+                                      ? cursorCol
+                                      : lastNonSpace)
+                                : lastNonSpace;
+                            final endIndex = (maxCell + 1).clamp(0, row.length);
+                            final visibleCells = endIndex > 0
+                                ? row.sublist(0, endIndex)
+                                : <TerminalCell>[];
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2.0),
+                              child: _buildAnsiRowText(
+                                visibleCells,
+                                baseStyle,
+                                settings,
+                                cursorCol: cursorCol,
+                              ),
+                            );
+                          },
                         ),
-                    ],
+                        if (widget.showInput && widget.isFocused)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: _buildPtyTextField(baseStyle, targetSession),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -461,131 +722,149 @@ class _TerminalViewState extends State<TerminalView> {
               }
             }
 
-            return GestureDetector(
+            return Listener(
               behavior: HitTestBehavior.translucent,
-              onTap: () => widget.focusNode.requestFocus(),
-              child: Container(
-                color: settings.backgroundColor,
-                padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                child: Stack(
-                  children: [
-                    SelectionArea(
-                      child: CustomScrollView(
-                        controller: widget.scrollController,
-                        slivers: [
-                          SliverList(
-                            delegate: SliverChildBuilderDelegate(
-                              (context, index) {
-                                final rowMatches =
-                                    matchesByRow[index] ?? const [];
-                                final isTargetRow =
-                                    activeMatch != null &&
-                                    activeMatch.rowIndex == index;
-                                final rowKey = isTargetRow
-                                    ? _activeMatchKey
-                                    : null;
+              onPointerDown: (event) =>
+                  _handleMousePointerDown(event, targetSession, sessionService),
+              onPointerMove: (event) =>
+                  _handleMousePointerMove(event, targetSession, sessionService),
+              onPointerUp: (event) =>
+                  _handleMousePointerUp(event, targetSession, sessionService),
+              onPointerCancel: (_) => _activeMouseButton = null,
+              onPointerHover: (event) =>
+                  _handleMousePointerHover(event, targetSession, sessionService),
+              onPointerSignal: (event) =>
+                  _handleMousePointerSignal(event, targetSession, sessionService),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  widget.onFocusRequested?.call();
+                  widget.focusNode.requestFocus();
+                },
+                child: Container(
+                  color: settings.backgroundColor,
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                  child: Stack(
+                    children: [
+                      SelectionArea(
+                        child: CustomScrollView(
+                          controller: widget.scrollController,
+                          slivers: [
+                            SliverList(
+                              delegate: SliverChildBuilderDelegate(
+                                (context, index) {
+                                  final rowMatches =
+                                      matchesByRow[index] ?? const [];
+                                  final isTargetRow =
+                                      activeMatch != null &&
+                                      activeMatch.rowIndex == index;
+                                  final rowKey = isTargetRow
+                                      ? _activeMatchKey
+                                      : null;
 
-                                if (useAnsi && ansiBuffer != null) {
-                                  final row = ansiBuffer.rows[index];
-                                  int lastNonSpace = row.length - 1;
-                                  while (lastNonSpace >= 0 &&
-                                      row[lastNonSpace].char == ' ') {
-                                    lastNonSpace--;
+                                  if (useAnsi && ansiBuffer != null) {
+                                    final row = ansiBuffer.rows[index];
+                                    int lastNonSpace = row.length - 1;
+                                    while (lastNonSpace >= 0 &&
+                                        row[lastNonSpace].char == ' ') {
+                                      lastNonSpace--;
+                                    }
+                                    final visibleCells = lastNonSpace >= 0
+                                        ? row.sublist(0, lastNonSpace + 1)
+                                        : <TerminalCell>[];
+
+                                    return Padding(
+                                      key: rowKey,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 2.0,
+                                      ),
+                                      child: _buildAnsiRowText(
+                                        visibleCells,
+                                        baseStyle,
+                                        settings,
+                                        rowMatches: rowMatches,
+                                        activeMatch: activeMatch,
+                                      ),
+                                    );
+                                  } else {
+                                    final line = widget.lines[index];
+                                    return Padding(
+                                      key: rowKey,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 2.0,
+                                      ),
+                                      child: _buildLineText(
+                                        context,
+                                        line,
+                                        baseStyle,
+                                        settings,
+                                        rowMatches: rowMatches,
+                                        activeMatch: activeMatch,
+                                      ),
+                                    );
                                   }
-                                  final visibleCells = lastNonSpace >= 0
-                                      ? row.sublist(0, lastNonSpace + 1)
-                                      : <TerminalCell>[];
-
-                                  return Padding(
-                                    key: rowKey,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 2.0,
-                                    ),
-                                    child: _buildAnsiRowText(
-                                      visibleCells,
-                                      baseStyle,
-                                      settings,
-                                      rowMatches: rowMatches,
-                                      activeMatch: activeMatch,
-                                    ),
-                                  );
-                                } else {
-                                  final line = widget.lines[index];
-                                  return Padding(
-                                    key: rowKey,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 2.0,
-                                    ),
-                                    child: _buildLineText(
-                                      context,
-                                      line,
-                                      baseStyle,
-                                      settings,
-                                      rowMatches: rowMatches,
-                                      activeMatch: activeMatch,
-                                    ),
-                                  );
-                                }
-                              },
-                              childCount: rowCount,
-                            ),
-                          ),
-                          if (widget.showInput)
-                            SliverToBoxAdapter(
-                              child: _buildActivePromptLine(
-                                context,
-                                settings,
-                                baseStyle,
+                                },
+                                childCount: rowCount,
                               ),
                             ),
-                        ],
-                      ),
-                    ),
-                    if (_showJumpToBottom)
-                      Positioned(
-                        right: 10,
-                        bottom: 10,
-                        child: Material(
-                          color: const Color(0xFF1E1E1E),
-                          borderRadius: BorderRadius.circular(16),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: _jumpToBottom,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: const Color(0xFF3A3A3A),
+                            if (widget.showInput && widget.isFocused)
+                              SliverToBoxAdapter(
+                                child: _buildActivePromptLine(
+                                  context,
+                                  settings,
+                                  baseStyle,
+                                  targetSession,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.arrow_downward,
-                                    size: 14,
-                                    color: settings.primaryColor,
+                          ],
+                        ),
+                      ),
+                      if (_showJumpToBottom)
+                        Positioned(
+                          right: 10,
+                          bottom: 10,
+                          child: Material(
+                            color: const Color(0xFF1E1E1E),
+                            borderRadius: BorderRadius.circular(16),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: _jumpToBottom,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: const Color(0xFF3A3A3A),
                                   ),
-                                  const SizedBox(width: 4),
-                                  const Text(
-                                    'Bottom',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontFamily: 'monospace',
-                                      fontSize: 11,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.arrow_downward,
+                                      size: 14,
+                                      color: settings.primaryColor,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(width: 4),
+                                    const Text(
+                                      'Bottom',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -599,14 +878,12 @@ class _TerminalViewState extends State<TerminalView> {
     BuildContext context,
     SettingsService settings,
     TextStyle baseStyle,
+    TerminalSession? targetSession,
   ) {
-    final sessionService = TerminalSessionService();
-    final isPty =
-        sessionService.sessions.isNotEmpty &&
-        sessionService.activeSession.isPtyInteractionActive;
+    final isPty = targetSession?.isPtyInteractionActive ?? false;
 
     if (isPty) {
-      final isRawActive = sessionService.activeSession.effectiveRawInput;
+      final isRawActive = targetSession?.effectiveRawInput ?? false;
       return ListenableBuilder(
         listenable: Listenable.merge([widget.textController, widget.focusNode]),
         builder: (context, _) {
@@ -661,7 +938,7 @@ class _TerminalViewState extends State<TerminalView> {
                     ),
                   ),
                 ),
-                _buildPtyTextField(baseStyle),
+                _buildPtyTextField(baseStyle, targetSession),
               ],
             ),
           );

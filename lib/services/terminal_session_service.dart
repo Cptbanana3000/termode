@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/terminal_line.dart';
+import '../models/terminal_pane.dart';
 import '../models/terminal_session.dart';
 import 'command_service.dart';
 import 'native_command_service.dart';
@@ -35,8 +36,11 @@ class TerminalSessionService extends ChangeNotifier {
   factory TerminalSessionService() => _instance;
 
   final List<TerminalSession> _sessions = [];
+  final List<TerminalTabLayout> _tabs = [];
   int _activeSessionIndex = 0;
+  int _activeTabIndex = 0;
   int _sessionCounter = 0;
+  int _tabCounter = 0;
   int? _lastViewportCols;
   int? _lastViewportRows;
   PersistenceService _persistenceService = PersistenceService();
@@ -58,8 +62,13 @@ class TerminalSessionService extends ChangeNotifier {
   int? get lastViewportRows => _lastViewportRows;
 
   List<TerminalSession> get sessions => List.unmodifiable(_sessions);
+  List<TerminalTabLayout> get tabs => List.unmodifiable(_tabs);
   int get activeSessionIndex => _activeSessionIndex;
+  int get activeTabIndex => _activeTabIndex;
   TerminalSession get activeSession => _sessions[_activeSessionIndex];
+  TerminalTabLayout get activeTab => _tabs[_activeTabIndex];
+  List<String> get activeTabSessionIds => activeTab.sessionIds;
+  bool get isActiveTabSplit => activeTab.isSplit;
 
   // Delegation helpers referencing the active session
   List<TerminalLine> get lines => activeSession.lines;
@@ -173,7 +182,84 @@ class TerminalSessionService extends ChangeNotifier {
 
     _attachSessionCallbacks(session);
     _sessions.add(session);
+    _tabs.add(
+      TerminalTabLayout(
+        id: 'tab_${++_tabCounter}',
+        name: session.name,
+        root: TerminalPaneLeaf(session.id),
+        focusedSessionId: session.id,
+      ),
+    );
     _trimSessionScrollback(session);
+  }
+
+  void _syncTabsInvariant() {
+    final validIds = _sessions.map((s) => s.id).toSet();
+    final mappedIds = <String>{};
+    final validTabs = <TerminalTabLayout>[];
+
+    for (final tab in _tabs) {
+      TerminalPaneNode? root = tab.root;
+      for (final id in tab.sessionIds) {
+        if (!validIds.contains(id) || mappedIds.contains(id)) {
+          root = root?.removeLeaf(id);
+        } else {
+          mappedIds.add(id);
+        }
+      }
+      if (root != null && root.sessionIds.isNotEmpty) {
+        tab.root = root;
+        if (!root.containsSession(tab.focusedSessionId)) {
+          tab.focusedSessionId = root.sessionIds.first;
+        }
+        validTabs.add(tab);
+      }
+    }
+
+    _tabs
+      ..clear()
+      ..addAll(validTabs);
+
+    for (final session in _sessions) {
+      if (!mappedIds.contains(session.id)) {
+        _tabs.add(
+          TerminalTabLayout(
+            id: 'tab_${++_tabCounter}',
+            name: session.name,
+            root: TerminalPaneLeaf(session.id),
+            focusedSessionId: session.id,
+          ),
+        );
+        mappedIds.add(session.id);
+      }
+    }
+
+    if (_tabs.isEmpty && _sessions.isNotEmpty) {
+      final first = _sessions.first;
+      _tabs.add(
+        TerminalTabLayout(
+          id: 'tab_${++_tabCounter}',
+          name: first.name,
+          root: TerminalPaneLeaf(first.id),
+          focusedSessionId: first.id,
+        ),
+      );
+    }
+
+    if (_activeTabIndex < 0 || _activeTabIndex >= _tabs.length) {
+      _activeTabIndex = 0;
+    }
+    if (_sessions.isNotEmpty) {
+      if (_activeSessionIndex < 0 || _activeSessionIndex >= _sessions.length) {
+        _activeSessionIndex = 0;
+      }
+      final activeId = _sessions[_activeSessionIndex].id;
+      final tabIdx = _tabs.indexWhere((t) => t.root.containsSession(activeId));
+      if (tabIdx != -1) {
+        _activeTabIndex = tabIdx;
+        _tabs[tabIdx].focusedSessionId = activeId;
+      }
+    }
   }
 
   void _attachSessionCallbacks(TerminalSession session) {
@@ -318,6 +404,7 @@ class TerminalSessionService extends ChangeNotifier {
   void addSession() {
     _createNewSession();
     _activeSessionIndex = _sessions.length - 1;
+    _activeTabIndex = _tabs.length - 1;
     notifyListeners();
     saveState();
     _autoStartShellForActiveSession();
@@ -330,7 +417,11 @@ class TerminalSessionService extends ChangeNotifier {
     return null;
   }
 
-  TerminalSession createSession({String? name, String? workingDirectory}) {
+  TerminalSession createSession({
+    String? name,
+    String? workingDirectory,
+    bool createTab = true,
+  }) {
     final sessionVfs = VirtualFileSystem();
     final session = TerminalSession(
       id: '${DateTime.now().microsecondsSinceEpoch}_${_sessionCounter++}',
@@ -346,20 +437,28 @@ class TerminalSessionService extends ChangeNotifier {
     }
     _attachSessionCallbacks(session);
     _sessions.add(session);
+    if (createTab) {
+      _tabs.add(
+        TerminalTabLayout(
+          id: 'tab_${++_tabCounter}',
+          name: session.name,
+          root: TerminalPaneLeaf(session.id),
+          focusedSessionId: session.id,
+        ),
+      );
+    }
     notifyListeners();
     return session;
   }
 
-  void removeSession(int index) {
-    if (index < 0 || index >= _sessions.length) return;
-    final session = _sessions[index];
+  void _stopSessionPtys(TerminalSession session) {
     if (session.isShellActive) {
       try {
         const MethodChannel(
           'com.termode/native_shell',
         ).invokeMethod('ptyStop', {'sessionId': session.id});
       } catch (e) {
-        debugPrint('Error stopping experimental shell in removeSession: $e');
+        debugPrint('Error stopping experimental shell: $e');
       }
     }
     if (session.isRealPtyActive) {
@@ -368,16 +467,45 @@ class TerminalSessionService extends ChangeNotifier {
           'com.termode/native_shell',
         ).invokeMethod('realPtyStop', {'sessionId': session.id});
       } catch (e) {
-        debugPrint('Error stopping real PTY in removeSession: $e');
+        debugPrint('Error stopping real PTY: $e');
       }
     }
+  }
+
+  void removeSession(int index) {
+    if (index < 0 || index >= _sessions.length) return;
+    final session = _sessions[index];
+    _stopSessionPtys(session);
     _sessions.removeAt(index);
+
+    for (var i = 0; i < _tabs.length; i++) {
+      final tab = _tabs[i];
+      if (tab.root.containsSession(session.id)) {
+        final nextRoot = tab.root.removeLeaf(session.id);
+        if (nextRoot == null) {
+          _tabs.removeAt(i);
+          if (_activeTabIndex >= _tabs.length && _tabs.isNotEmpty) {
+            _activeTabIndex = _tabs.length - 1;
+          }
+        } else {
+          tab.root = nextRoot;
+          if (tab.focusedSessionId == session.id) {
+            tab.focusedSessionId = nextRoot.sessionIds.first;
+          }
+        }
+        break;
+      }
+    }
+
     if (_sessions.isEmpty) {
       _createNewSession();
       _activeSessionIndex = 0;
-    }
-    if (_activeSessionIndex >= _sessions.length) {
-      _activeSessionIndex = _sessions.length - 1;
+      _activeTabIndex = 0;
+    } else {
+      _syncTabsInvariant();
+      final activeTabFocused = _tabs[_activeTabIndex].focusedSessionId;
+      final focusedIdx = _sessions.indexWhere((s) => s.id == activeTabFocused);
+      _activeSessionIndex = focusedIdx != -1 ? focusedIdx : 0;
     }
     notifyListeners();
     saveState();
@@ -385,8 +513,15 @@ class TerminalSessionService extends ChangeNotifier {
 
   void setActiveSession(int index) {
     if (index >= 0 && index < _sessions.length) {
+      final prevSession = _sessions[_activeSessionIndex];
       _activeSessionIndex = index;
       final session = _sessions[index];
+      _notifyFocusTransfer(prevSession, session);
+      final tabIdx = _tabs.indexWhere((t) => t.root.containsSession(session.id));
+      if (tabIdx != -1) {
+        _activeTabIndex = tabIdx;
+        _tabs[tabIdx].focusedSessionId = session.id;
+      }
       final cwd = session.activeWorkingDirectory;
       if (cwd != null && cwd.isNotEmpty) {
         final dir = Directory(cwd);
@@ -397,12 +532,171 @@ class TerminalSessionService extends ChangeNotifier {
       if (session.isRealPtyActive || session.isPtyInteractionActive) {
         syncPtyCwd(session);
       }
-      if (_lastViewportCols != null && _lastViewportRows != null) {
+      if (!activeTab.isSplit &&
+          _lastViewportCols != null &&
+          _lastViewportRows != null) {
         resizeRealPty(session.id, _lastViewportCols!, _lastViewportRows!);
       }
       notifyListeners();
       saveState();
     }
+  }
+
+  void _notifyFocusTransfer(TerminalSession previous, TerminalSession next) {
+    if (previous.id == next.id) return;
+    if (previous.isRealPtyActive &&
+        previous.isPtyInteractionActive &&
+        previous.ansiBuffer.focusEventMode) {
+      sendRawRealPtyInputForSession(previous.id, '\u001B[O');
+    }
+    if (next.isRealPtyActive &&
+        next.isPtyInteractionActive &&
+        next.ansiBuffer.focusEventMode) {
+      sendRawRealPtyInputForSession(next.id, '\u001B[I');
+    }
+  }
+
+  /// Switches the active tab by [tabIndex] and focuses its remembered pane.
+  void setActiveTab(int tabIndex) {
+    if (tabIndex < 0 || tabIndex >= _tabs.length) return;
+    _activeTabIndex = tabIndex;
+    final focusedId = _tabs[tabIndex].focusedSessionId;
+    final idx = _sessions.indexWhere((s) => s.id == focusedId);
+    if (idx != -1) {
+      setActiveSession(idx);
+    }
+  }
+
+  /// Closes the tab at [tabIndex] and all pane sessions within it.
+  void closeTab(int tabIndex) {
+    if (tabIndex < 0 || tabIndex >= _tabs.length) return;
+    final tab = _tabs[tabIndex];
+    final ids = tab.sessionIds;
+    for (final id in ids) {
+      final sIdx = _sessions.indexWhere((s) => s.id == id);
+      if (sIdx != -1) {
+        _stopSessionPtys(_sessions[sIdx]);
+        _sessions.removeAt(sIdx);
+      }
+    }
+    _tabs.removeAt(tabIndex);
+    if (_sessions.isEmpty) {
+      _createNewSession();
+      _activeSessionIndex = 0;
+      _activeTabIndex = 0;
+    } else {
+      if (_activeTabIndex >= _tabs.length) {
+        _activeTabIndex = _tabs.length - 1;
+      }
+      _syncTabsInvariant();
+      final focusedId = _tabs[_activeTabIndex].focusedSessionId;
+      final focusedIdx = _sessions.indexWhere((s) => s.id == focusedId);
+      _activeSessionIndex = focusedIdx != -1 ? focusedIdx : 0;
+    }
+    notifyListeners();
+    saveState();
+  }
+
+  /// Splits the currently focused pane along [axis] (`Axis.horizontal` = side-by-side,
+  /// `Axis.vertical` = top/bottom) and focuses the new pane.
+  Future<TerminalSession?> splitActivePane(Axis axis) async {
+    if (_sessions.isEmpty) return null;
+    _syncTabsInvariant();
+    final tab = activeTab;
+    final current = activeSession;
+    final newSession = createSession(
+      name: 'Pane ${_sessions.length + 1}',
+      workingDirectory: current.activeWorkingDirectory,
+      createTab: false,
+    );
+    final replacement = TerminalPaneSplit(
+      axis: axis,
+      ratio: 0.5,
+      first: TerminalPaneLeaf(current.id),
+      second: TerminalPaneLeaf(newSession.id),
+    );
+    tab.root = tab.root.replaceLeaf(current.id, replacement);
+    tab.focusedSessionId = newSession.id;
+    _activeSessionIndex = _sessions.length - 1;
+    _notifyFocusTransfer(current, newSession);
+    notifyListeners();
+    saveState();
+
+    if (SettingsService().startInRealShell) {
+      newSession.hasAttemptedAutoStart = true;
+      await startRealPty(newSession.id);
+    }
+    return newSession;
+  }
+
+  /// Focuses the pane with [sessionId] (switching tabs if necessary).
+  bool focusPane(String sessionId) {
+    final idx = _sessions.indexWhere((s) => s.id == sessionId);
+    if (idx == -1) return false;
+    setActiveSession(idx);
+    return true;
+  }
+
+  /// Cycles focus across panes inside the active tab.
+  void cyclePaneFocus({bool reverse = false}) {
+    final ids = activeTab.sessionIds;
+    if (ids.length <= 1) return;
+    final currentIdx = ids.indexOf(activeSession.id);
+    final nextIdx = currentIdx == -1
+        ? 0
+        : (reverse
+              ? (currentIdx - 1 + ids.length) % ids.length
+              : (currentIdx + 1) % ids.length);
+    focusPane(ids[nextIdx]);
+  }
+
+  /// Closes the pane with [sessionId]. If it was the last pane in its tab,
+  /// closes the tab cleanly (creating a fresh session if no tabs remain).
+  bool closePane(String sessionId) {
+    final idx = _sessions.indexWhere((s) => s.id == sessionId);
+    if (idx == -1) return false;
+    removeSession(idx);
+    return true;
+  }
+
+  /// Closes the currently focused pane.
+  bool closeActivePane() {
+    if (_sessions.isEmpty) return false;
+    return closePane(activeSession.id);
+  }
+
+  /// Updates the split ratio of [splitNode] (clamped to `[0.15, 0.85]`).
+  void updateSplitRatio(TerminalPaneSplit splitNode, double newRatio) {
+    final clamped = newRatio.clamp(0.15, 0.85).toDouble();
+    if ((splitNode.ratio - clamped).abs() < 0.001) return;
+    splitNode.ratio = clamped;
+    notifyListeners();
+    saveState();
+  }
+
+  String panesOutput() {
+    final ids = activeTab.sessionIds;
+    final sb = StringBuffer('=== Active Tab Panes (${activeTab.name}) ===\n');
+    for (var i = 0; i < ids.length; i++) {
+      final s = getSession(ids[i]);
+      if (s == null) continue;
+      final marker = s.id == activeSession.id ? '*' : ' ';
+      final mode = s.isRealPtyActive ? 'REAL PTY' : 'NORMAL';
+      final cwd = s.activeWorkingDirectory ?? '(home)';
+      sb.writeln('$marker ${i + 1}. ${s.name} [$mode] ($cwd)');
+    }
+    return sb.toString().trimRight();
+  }
+
+  String tuiStatusOutput() {
+    final buf = activeSession.ansiBuffer;
+    return '=== TUI Protocol Status (${activeSession.name}) ===\n'
+        'Alternate screen: ${buf.isAlternateScreen ? "on" : "off"}\n'
+        'Bracketed paste (?2004): ${buf.bracketedPasteMode ? "on" : "off"}\n'
+        'App cursor keys (?1 DECCKM): ${buf.applicationCursorKeys ? "on" : "off"}\n'
+        'Mouse tracking: ${buf.mouseTrackingMode.name}\n'
+        'SGR mouse (?1006): ${buf.sgrMouseMode ? "on" : "off"}\n'
+        'Focus events (?1004): ${buf.focusEventMode ? "on" : "off"}';
   }
 
   Future<void> stopAllPtys() async {
@@ -431,16 +725,17 @@ class TerminalSessionService extends ChangeNotifier {
   }
 
   String tabsOutput() {
+    _syncTabsInvariant();
     final sb = StringBuffer('=== Tabs ===\n');
-    for (var i = 0; i < _sessions.length; i++) {
-      final session = _sessions[i];
-      final marker = i == _activeSessionIndex ? '*' : ' ';
-      final mode = session.isRealPtyActive
+    for (var i = 0; i < _tabs.length; i++) {
+      final tab = _tabs[i];
+      final marker = i == _activeTabIndex ? '*' : ' ';
+      final session = getSession(tab.focusedSessionId);
+      final mode = session != null && session.isRealPtyActive
           ? 'REAL PTY'
-          : session.isShellActive
-          ? 'PTY'
-          : 'NORMAL';
-      sb.writeln('$marker ${i + 1}. ${session.name} [$mode]');
+          : (session != null && session.isShellActive ? 'PTY' : 'NORMAL');
+      final paneSuffix = tab.isSplit ? ' (${tab.sessionIds.length} panes)' : '';
+      sb.writeln('$marker ${i + 1}. ${tab.name} [$mode]$paneSuffix');
     }
     return sb.toString().trimRight();
   }
@@ -451,8 +746,8 @@ class TerminalSessionService extends ChangeNotifier {
   }
 
   String closeActiveTab() {
-    final oldName = activeSession.name;
-    removeSession(_activeSessionIndex);
+    final oldName = activeTab.name;
+    closeTab(_activeTabIndex);
     return 'Closed $oldName.';
   }
 
@@ -462,6 +757,7 @@ class TerminalSessionService extends ChangeNotifier {
       return 'Usage: tab-rename <name>';
     }
     activeSession.name = trimmed;
+    activeTab.name = trimmed;
     _touchSession(activeSession);
     notifyListeners();
     saveState();
@@ -470,11 +766,11 @@ class TerminalSessionService extends ChangeNotifier {
 
   String switchTab(int oneBasedIndex) {
     final index = oneBasedIndex - 1;
-    if (index < 0 || index >= _sessions.length) {
+    if (index < 0 || index >= _tabs.length) {
       return 'tab-switch: invalid tab number';
     }
-    setActiveSession(index);
-    return 'Switched to ${activeSession.name}.';
+    setActiveTab(index);
+    return 'Switched to ${activeTab.name}.';
   }
 
   String sessionInfo() {
@@ -726,10 +1022,26 @@ class TerminalSessionService extends ChangeNotifier {
     if (text == null || text.isEmpty) return 'No blocked paste.';
     activeSession.blockedPasteText = null;
     if (activeSession.isPtyInteractionActive) {
-      await sendRawRealPtyInput(text);
+      await sendPasteToRealPty(text);
       return 'Pasted ${text.length} chars.';
     }
     return 'Paste ready: ${text.length} chars.';
+  }
+
+  /// Formats [text] with bracketed paste delimiters (`ESC[200~...ESC[201~`) if
+  /// the active session has DECSET 2004 enabled.
+  String formatPasteForActiveSession(String text) {
+    if (_sessions.isEmpty) return text;
+    return activeSession.ansiBuffer.formatPastePayload(text);
+  }
+
+  /// Sends clipboard paste text to the target PTY, wrapping in bracketed paste
+  /// sequences when DECSET 2004 is enabled.
+  Future<void> sendPasteToRealPty(String text, {String? sessionId}) async {
+    final targetId = sessionId ?? activeSession.id;
+    final target = getSession(targetId) ?? activeSession;
+    final payload = target.ansiBuffer.formatPastePayload(text);
+    await sendRawRealPtyInputForSession(target.id, payload);
   }
 
   Future<String> copyLastOutputLine() async {
@@ -1018,6 +1330,12 @@ class TerminalSessionService extends ChangeNotifier {
         'copy-session',
         'paste-force',
         'raw-mode',
+        'split-h',
+        'split-v',
+        'pane-close',
+        'pane-next',
+        'pane-list',
+        'tui-status',
       };
 
       bool isHostCommand = hostCommands.contains(firstToken);
@@ -1266,10 +1584,13 @@ class TerminalSessionService extends ChangeNotifier {
     for (final session in _sessions) {
       _trimSessionScrollback(session);
     }
+    _syncTabsInvariant();
     final state = {
       'settings': settings.toJson(),
       'activeSessionIndex': _activeSessionIndex,
+      'activeTabIndex': _activeTabIndex,
       'sessions': _sessions.map((s) => s.toJson()).toList(),
+      'tabs': _tabs.map((t) => t.toJson()).toList(),
       'previewHistory': PreviewService().historyToJson(),
     };
     await _persistenceService.saveState(state);
@@ -1289,6 +1610,7 @@ class TerminalSessionService extends ChangeNotifier {
         final sessionsJson = state['sessions'] as List<dynamic>?;
         if (sessionsJson != null && sessionsJson.isNotEmpty) {
           _sessions.clear();
+          _tabs.clear();
           for (final sessionJson in sessionsJson) {
             final session = TerminalSession.fromJson(
               sessionJson as Map<String, dynamic>,
@@ -1306,16 +1628,30 @@ class TerminalSessionService extends ChangeNotifier {
             _trimSessionScrollback(session);
             _sessions.add(session);
           }
+          final tabsJson = state['tabs'] as List<dynamic>?;
+          if (tabsJson != null) {
+            for (final tabJson in tabsJson) {
+              _tabs.add(
+                TerminalTabLayout.fromJson(
+                  Map<String, dynamic>.from(tabJson as Map),
+                ),
+              );
+            }
+          }
           _activeSessionIndex = state['activeSessionIndex'] as int? ?? 0;
           if (_activeSessionIndex >= _sessions.length) {
             _activeSessionIndex = 0;
           }
+          _activeTabIndex = state['activeTabIndex'] as int? ?? 0;
+          _syncTabsInvariant();
         }
       } catch (e) {
         debugPrint('Error loading persisted state: $e');
         _sessions.clear();
+        _tabs.clear();
         _createNewSession();
         _activeSessionIndex = 0;
+        _activeTabIndex = 0;
       }
       notifyListeners();
     }
@@ -1328,18 +1664,22 @@ class TerminalSessionService extends ChangeNotifier {
     SettingsService().loadFromJson({'fontSize': 14.0, 'themeColor': 'Green'});
 
     _sessions.clear();
+    _tabs.clear();
     _createNewSession();
     _activeSessionIndex = 0;
+    _activeTabIndex = 0;
 
     notifyListeners();
   }
 
   void clearMemoryStateForTesting() {
     _sessions.clear();
+    _tabs.clear();
     _lastViewportCols = null;
     _lastViewportRows = null;
     _createNewSession();
     _activeSessionIndex = 0;
+    _activeTabIndex = 0;
     for (final state in _pendingHelperReloads.values) {
       state.timeout?.cancel();
     }
@@ -1350,10 +1690,13 @@ class TerminalSessionService extends ChangeNotifier {
 
   String exportState() {
     final settings = SettingsService();
+    _syncTabsInvariant();
     final state = {
       'settings': settings.toJson(),
       'activeSessionIndex': _activeSessionIndex,
+      'activeTabIndex': _activeTabIndex,
       'sessions': _sessions.map((s) => s.toJson()).toList(),
+      'tabs': _tabs.map((t) => t.toJson()).toList(),
     };
     return jsonEncode(state);
   }
@@ -1368,6 +1711,7 @@ class TerminalSessionService extends ChangeNotifier {
       final sessionsJson = decoded['sessions'] as List<dynamic>?;
       if (sessionsJson != null && sessionsJson.isNotEmpty) {
         _sessions.clear();
+        _tabs.clear();
         for (final sessionJson in sessionsJson) {
           _sessions.add(
             TerminalSession.fromJson(sessionJson as Map<String, dynamic>),
@@ -1383,10 +1727,22 @@ class TerminalSessionService extends ChangeNotifier {
           session.hasAttemptedAutoStart = false;
           _trimSessionScrollback(session);
         }
+        final tabsJson = decoded['tabs'] as List<dynamic>?;
+        if (tabsJson != null) {
+          for (final tabJson in tabsJson) {
+            _tabs.add(
+              TerminalTabLayout.fromJson(
+                Map<String, dynamic>.from(tabJson as Map),
+              ),
+            );
+          }
+        }
         _activeSessionIndex = decoded['activeSessionIndex'] as int? ?? 0;
         if (_activeSessionIndex >= _sessions.length) {
           _activeSessionIndex = 0;
         }
+        _activeTabIndex = decoded['activeTabIndex'] as int? ?? 0;
+        _syncTabsInvariant();
       }
 
       notifyListeners();
@@ -1625,20 +1981,31 @@ class TerminalSessionService extends ChangeNotifier {
   }
 
   Future<void> sendRawRealPtyInput(String text) async {
+    if (_sessions.isEmpty) return;
+    await sendRawRealPtyInputForSession(activeSession.id, text);
+  }
+
+  Future<void> sendRawRealPtyInputForSession(
+    String sessionId,
+    String text,
+  ) async {
     final channel = const MethodChannel('com.termode/native_shell');
+    final target = getSession(sessionId);
     try {
-      _clearHelperReloadState(activeSession.id);
+      _clearHelperReloadState(sessionId);
       await channel.invokeMethod('realPtySendRaw', {
-        'sessionId': activeSession.id,
+        'sessionId': sessionId,
         'text': text,
       });
     } catch (e) {
-      _appendSessionLine(
-        activeSession,
-        'Error sending raw PTY input: $e',
-        LineType.error,
-      );
-      notifyListeners();
+      if (target != null) {
+        _appendSessionLine(
+          target,
+          'Error sending raw PTY input: $e',
+          LineType.error,
+        );
+        notifyListeners();
+      }
     }
   }
 
@@ -1970,6 +2337,7 @@ class TerminalSessionService extends ChangeNotifier {
     if (session.ansiBuffer.isAlternateScreen) {
       session.ansiBuffer.exitAlternateScreen();
     }
+    session.ansiBuffer.resetTuiModes();
     session.lastExitMessage = '[shell exited]';
     _appendSessionLine(session, '[shell exited]', LineType.output);
     notifyListeners();
