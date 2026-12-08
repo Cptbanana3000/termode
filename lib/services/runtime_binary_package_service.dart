@@ -59,6 +59,17 @@ class RuntimeBinaryPackageService {
     'ssh-agent': 'libtermode_ssh_agent_exec.so',
     'ssh-add': 'libtermode_ssh_add_exec.so',
   };
+  static const String editorMuxName = 'editor-mux';
+  static const String nanoName = 'nano';
+  static const String vimName = 'vim';
+  static const String tmuxName = 'tmux';
+  static const Map<String, String> editorMuxExecutables = {
+    'nano': 'libtermode_nano_exec.so',
+    'vim': 'libtermode_vim_exec.so',
+    'vi': 'libtermode_vim_exec.so',
+    'vimdiff': 'libtermode_vim_exec.so',
+    'tmux': 'libtermode_tmux_exec.so',
+  };
   static const String helloBinOutput =
       'Hello from Termode binary package prototype.';
   static const String _helloBinContent =
@@ -590,6 +601,8 @@ class RuntimeBinaryPackageService {
           entry.key: '$nativeLibraryDir/${entry.value}',
         for (final entry in openSshExecutables.entries)
           entry.key: '$nativeLibraryDir/${entry.value}',
+        for (final entry in editorMuxExecutables.entries)
+          entry.key: '$nativeLibraryDir/${entry.value}',
       };
 
       for (final entry in linksToReconcile.entries) {
@@ -810,6 +823,103 @@ class RuntimeBinaryPackageService {
     );
   }
 
+  /// Returns true when the editor & multiplexer (`nano`, `vim`, `tmux`) shared
+  /// libraries, runtime scripts, and default configs exist in `$TERMODE_USR`.
+  Future<bool> editorMuxInstalled() async {
+    final paths = await _paths();
+    final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+    return File('$usrPath/lib/libmagic.so').existsSync() &&
+        File('$usrPath/lib/libpixman-1.so').existsSync() &&
+        File('$usrPath/lib/libsodium.so').existsSync() &&
+        File('$usrPath/lib/libacl.so').existsSync() &&
+        File('$usrPath/lib/libevent_core-2.1.so').existsSync() &&
+        File('$usrPath/lib/libutf8proc.so.3').existsSync() &&
+        File('$usrPath/etc/tmux.conf').existsSync() &&
+        File('$usrPath/share/vim/vimrc').existsSync() &&
+        Directory('$usrPath/share/vim/vim92').existsSync() &&
+        Directory('$usrPath/share/nano').existsSync();
+  }
+
+  /// Generates `$TERMODE_USR/etc/nanorc` pointing syntax includes inside
+  /// Termode's sandbox instead of hardcoded `/data/data/com.termux/...` paths.
+  static String defaultNanorcContent(
+    String usrPath, {
+    bool includeExtra = false,
+  }) {
+    final normalizedUsr = usrPath.endsWith('/')
+        ? usrPath.substring(0, usrPath.length - 1)
+        : usrPath;
+    final buffer = StringBuffer()
+      ..writeln(
+        '# Termode GNU nano configuration (overrides Termux compiled-in paths)',
+      )
+      ..writeln('set autoindent')
+      ..writeln('set tabsize 2')
+      ..writeln('set tabstospaces')
+      ..writeln('set linenumbers')
+      ..writeln('include "$normalizedUsr/share/nano/*.nanorc"');
+    if (includeExtra) {
+      buffer.writeln('include "$normalizedUsr/share/nano/extra/*.nanorc"');
+    }
+    return buffer.toString();
+  }
+
+  Future<void> _writeTermodeNanorc(
+    String usrPath, {
+    List<String>? createdPaths,
+  }) async {
+    if (usrPath.isEmpty) return;
+    final etcDir = Directory('$usrPath/etc');
+    if (!etcDir.existsSync()) {
+      etcDir.createSync(recursive: true);
+    }
+    final normalizedUsr = usrPath.endsWith('/')
+        ? usrPath.substring(0, usrPath.length - 1)
+        : usrPath;
+    final extraExists = Directory('$normalizedUsr/share/nano/extra').existsSync();
+    final cfg = File('${etcDir.path}/nanorc');
+    await cfg.writeAsString(
+      defaultNanorcContent(normalizedUsr, includeExtra: extraExists),
+      flush: true,
+    );
+    createdPaths?.add(cfg.path);
+  }
+
+  /// Idempotently installs the bundled `editor-mux` runtime libraries, Vim
+  /// runtime files, nano syntax files, tmux config, and native symlinks
+  /// (`nano`, `vim`, `vi`, `vimdiff`, `tmux`).
+  Future<RuntimeBinaryPackageResult> ensureEditorMuxInstalled({
+    String? nativeLibraryDirOverride,
+  }) async {
+    final paths = await _paths();
+    final usrPath = paths['usr'] ?? paths['prefix'] ?? '';
+    if (usrPath.isNotEmpty) {
+      final tmpDir = Directory('$usrPath/tmp');
+      if (!tmpDir.existsSync()) {
+        tmpDir.createSync(recursive: true);
+      }
+    }
+    if (await editorMuxInstalled()) {
+      await _writeTermodeNanorc(usrPath);
+      final etcDir = Directory('$usrPath/etc');
+      if (!etcDir.existsSync()) {
+        etcDir.createSync(recursive: true);
+      }
+      final bashRc = File('${etcDir.path}/termode-bashrc');
+      await bashRc.writeAsString(_defaultBashRcContent(), flush: true);
+      await reconcileNativeSymlinks(
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+      return const RuntimeBinaryPackageResult(
+        'Editor & multiplexer bundle already installed.',
+      );
+    }
+    return install(
+      editorMuxName,
+      nativeLibraryDirOverride: nativeLibraryDirOverride,
+    );
+  }
+
   /// Idempotently installs the bundled `core-cli` runtime libraries, terminfo,
   /// CA certs, and native symlinks (`bash`, `curl`, `jq`, `rg`, `sqlite3`).
   Future<RuntimeBinaryPackageResult> ensureCoreCliInstalled({
@@ -866,6 +976,8 @@ class RuntimeBinaryPackageService {
         await RuntimeArtifactRegistryService().coreArtifactStatus();
     final openSshArtifact =
         await RuntimeArtifactRegistryService().openSshArtifactStatus();
+    final editorMuxArtifact =
+        await RuntimeArtifactRegistryService().editorMuxArtifactStatus();
     final gitState = artifact.installable
         ? 'installable if verified'
         : 'artifact ${artifact.status.toLowerCase()}; install refuses safely';
@@ -887,6 +999,9 @@ class RuntimeBinaryPackageService {
     final openSshState = openSshArtifact.installable
         ? 'installable if verified'
         : 'artifact ${openSshArtifact.status.toLowerCase()}';
+    final editorMuxState = editorMuxArtifact.installable
+        ? 'installable if verified'
+        : 'artifact ${editorMuxArtifact.status.toLowerCase()}';
     return '=== Available Runtime Packages ===\n'
         'Prototype available now:\n'
         '* hello-bin [${manifest['version']}] - ${manifest['description']}\n\n'
@@ -897,7 +1012,8 @@ class RuntimeBinaryPackageService {
         '* python - Authentic CPython 3.14 runtime engine ($pythonState)\n'
         '* pip - Official Python Package Installer ($pipState)\n'
         '* core-cli - Native GNU Bash 5.3 + curl, jq, rg, sqlite3 ($coreState)\n'
-        '* openssh - Native OpenSSH 10.6p2 suite (ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add) ($openSshState)\n\n'
+        '* openssh - Native OpenSSH 10.6p2 suite (ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add) ($openSshState)\n'
+        '* editor-mux - Native GNU nano 9.3, Vim 9.2, tmux 3.8 ($editorMuxState)\n\n'
         'OSINT target tools (Sherlock, Maigret) planned for v0.78.';
   }
 
@@ -1067,6 +1183,29 @@ class RuntimeBinaryPackageService {
           'Artifact available: ${artifact.available ? 'yes' : 'no'}\n'
           'Installable: ${artifact.installable ? 'yes' : 'no'}\n'
           'Description: Native OpenSSH 10.6p2 client suite for SSH remotes, SCP, and SFTP.\n'
+          'Current artifact state: ${artifact.status}';
+    }
+    if (name == editorMuxName ||
+        name == nanoName ||
+        name == vimName ||
+        name == tmuxName) {
+      final installed = await editorMuxInstalled();
+      final artifact =
+          await RuntimeArtifactRegistryService().editorMuxArtifactStatus();
+      final status = installed
+          ? 'installed'
+          : (artifact.installable
+                ? 'installable (verified artifact)'
+                : 'planned (artifact ${artifact.status.toLowerCase()})');
+      return '=== Runtime Package: editor-mux ===\n'
+          'Name: editor-mux\n'
+          'Kind: native-tool-bundle\n'
+          'Status: $status\n'
+          'Commands: nano, vim, vi, vimdiff, tmux\n'
+          'Current ABI: ${artifact.abi}\n'
+          'Artifact available: ${artifact.available ? 'yes' : 'no'}\n'
+          'Installable: ${artifact.installable ? 'yes' : 'no'}\n'
+          'Description: Native GNU nano 9.3, Vim 9.2, and tmux 3.8 terminal multiplexer.\n'
           'Current artifact state: ${artifact.status}';
     }
     if (name != helloBinName) {
@@ -1271,6 +1410,23 @@ class RuntimeBinaryPackageService {
         );
       }
       return _installOpenSshArtifact(
+        artifact,
+        nativeLibraryDirOverride: nativeLibraryDirOverride,
+      );
+    }
+    if (name == editorMuxName ||
+        name == nanoName ||
+        name == vimName ||
+        name == tmuxName) {
+      final artifact =
+          await RuntimeArtifactRegistryService().editorMuxArtifactStatus();
+      if (!artifact.available || !artifact.installable) {
+        return RuntimeBinaryPackageResult(
+          'editor-mux install blocked: ${artifact.reason}',
+          isError: true,
+        );
+      }
+      return _installEditorMuxArtifact(
         artifact,
         nativeLibraryDirOverride: nativeLibraryDirOverride,
       );
@@ -2588,6 +2744,42 @@ class RuntimeBinaryPackageService {
     );
   }
 
+  Future<RuntimeBinaryPackageResult> _installEditorMuxArtifact(
+    EditorMuxArtifactStatus artifact, {
+    String? nativeLibraryDirOverride,
+  }) async {
+    final registry = RuntimeArtifactRegistryService();
+    final manifest =
+        await registry.bundledEditorMuxManifest() ??
+        registry.readProjectEditorMuxManifest();
+    return _installNativeBundleArtifact(
+      packageName: editorMuxName,
+      defaultVersion: '9.2.1450-1',
+      primaryCommand: 'tmux',
+      commands: editorMuxExecutables.keys.toList(),
+      abi: artifact.abi,
+      expectedArchiveSha256: artifact.archiveSha256,
+      expectedArchiveBytes: artifact.archiveBytes,
+      manifest: manifest,
+      validateManifest: registry.validateEditorMuxManifest,
+      readArchive: registry.readBundledEditorMuxArchive,
+      nativeLibraryDirOverride: nativeLibraryDirOverride,
+      afterExtract: (usrPath, createdPaths) async {
+        final tmpDir = Directory('$usrPath/tmp');
+        if (!tmpDir.existsSync()) {
+          tmpDir.createSync(recursive: true);
+        }
+        await _writeTermodeNanorc(usrPath, createdPaths: createdPaths);
+        final bashRc = File('$usrPath/etc/termode-bashrc');
+        final existed = bashRc.existsSync();
+        await bashRc.writeAsString(_defaultBashRcContent(), flush: true);
+        if (!existed) {
+          createdPaths.add(bashRc.path);
+        }
+      },
+    );
+  }
+
   String _defaultBashRcContent() {
     return '# Termode interactive bash initialization\n'
         'if [ -f "\$TERMODE_USR/termode-shell-helpers.sh" ]; then\n'
@@ -2665,6 +2857,31 @@ class RuntimeBinaryPackageService {
         '  fi\n'
         '  command ssh-add "\$@"\n'
         '}\n'
+        'nano() {\n'
+        '  if ! __termode_has_flag -f "\$@" && ! __termode_has_flag --rcfile "\$@" && [ ! -f "\$HOME/.nanorc" ] && [ -f "\$TERMODE_USR/etc/nanorc" ]; then\n'
+        '    command nano --rcfile="\$TERMODE_USR/etc/nanorc" "\$@"\n'
+        '  else\n'
+        '    command nano "\$@"\n'
+        '  fi\n'
+        '}\n'
+        'vim() {\n'
+        '  if ! __termode_has_flag -u "\$@" && [ ! -f "\$HOME/.vimrc" ] && [ -f "\$TERMODE_USR/share/vim/vimrc" ]; then\n'
+        '    command vim -u "\$TERMODE_USR/share/vim/vimrc" "\$@"\n'
+        '  else\n'
+        '    command vim "\$@"\n'
+        '  fi\n'
+        '}\n'
+        'vi() {\n'
+        '  vim "\$@"\n'
+        '}\n'
+        'tmux() {\n'
+        '  if ! __termode_has_flag -f "\$@" && [ ! -f "\$HOME/.tmux.conf" ] && [ -f "\$TERMODE_USR/etc/tmux.conf" ]; then\n'
+        '    command tmux -f "\$TERMODE_USR/etc/tmux.conf" "\$@"\n'
+        '  else\n'
+        '    command tmux "\$@"\n'
+        '  fi\n'
+        '}\n'
+        'export -f __termode_prompt_dir __termode_osc7 __termode_has_flag ssh scp sftp ssh-add nano vim vi tmux >/dev/null 2>&1 || true\n'
         'if [ -f "\$HOME/.bashrc" ]; then\n'
         '  . "\$HOME/.bashrc"\n'
         'fi\n';
@@ -2931,7 +3148,11 @@ class RuntimeBinaryPackageService {
         name == coreCliName ||
         name == bashName ||
         name == openSshName ||
-        name == sshName) {
+        name == sshName ||
+        name == editorMuxName ||
+        name == nanoName ||
+        name == vimName ||
+        name == tmuxName) {
       await reconcileNativeSymlinks(
         nativeLibraryDirOverride: nativeLibraryDirOverride,
       );
@@ -2951,6 +3172,18 @@ class RuntimeBinaryPackageService {
         '=== Runtime Package Verify: openssh ===\n'
         'Status: ${ok ? "HEALTHY" : "UNHEALTHY"}\n'
         'Commands: ${openSshExecutables.keys.join(", ")}',
+        isError: !ok,
+      );
+    }
+    if (name == editorMuxName ||
+        name == nanoName ||
+        name == vimName ||
+        name == tmuxName) {
+      final ok = await editorMuxInstalled();
+      return RuntimeBinaryPackageResult(
+        '=== Runtime Package Verify: editor-mux ===\n'
+        'Status: ${ok ? "HEALTHY" : "UNHEALTHY"}\n'
+        'Commands: ${editorMuxExecutables.keys.join(", ")}',
         isError: !ok,
       );
     }

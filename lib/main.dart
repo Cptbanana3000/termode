@@ -15,11 +15,12 @@ void main() async {
   // Bootstrap the runtime folders inside the sandbox
   await RuntimeBootstrapService().init();
 
-  // Ensure bundled GNU Bash + Core CLI and OpenSSH runtime libs & native symlinks are ready
+  // Ensure bundled GNU Bash + Core CLI, OpenSSH, and Editor/Multiplexer runtime libs & native symlinks are ready
   await RuntimeBinaryPackageService().ensureCoreCliInstalled();
   await RuntimeBinaryPackageService().ensureOpenSshInstalled();
+  await RuntimeBinaryPackageService().ensureEditorMuxInstalled();
 
-  // Reconcile native library symlinks (python3, node, git, bash, curl, jq, rg, sqlite3, ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add)
+  // Reconcile native library symlinks (python3, node, git, bash, curl, jq, rg, sqlite3, ssh*, nano, vim, tmux)
   await RuntimeBinaryPackageService().reconcileNativeSymlinks();
 
   // Generate / refresh shell helpers with any installed CLI tools

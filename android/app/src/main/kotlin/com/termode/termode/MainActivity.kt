@@ -368,6 +368,9 @@ class MainActivity: FlutterActivity() {
                     val sshKeyscanExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_keyscan_exec.so")
                     val sshAgentExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_agent_exec.so")
                     val sshAddExecutable = java.io.File(nativeLibraryDir, "libtermode_ssh_add_exec.so")
+                    val nanoExecutable = java.io.File(nativeLibraryDir, "libtermode_nano_exec.so")
+                    val vimExecutable = java.io.File(nativeLibraryDir, "libtermode_vim_exec.so")
+                    val tmuxExecutable = java.io.File(nativeLibraryDir, "libtermode_tmux_exec.so")
                     result.success(
                         mapOf(
                             "nativeLibraryDir" to nativeLibraryDir,
@@ -415,7 +418,16 @@ class MainActivity: FlutterActivity() {
                             "sshAgentExecutableCanExecute" to sshAgentExecutable.canExecute(),
                             "sshAddExecutable" to sshAddExecutable.absolutePath,
                             "sshAddExecutableExists" to sshAddExecutable.isFile,
-                            "sshAddExecutableCanExecute" to sshAddExecutable.canExecute()
+                            "sshAddExecutableCanExecute" to sshAddExecutable.canExecute(),
+                            "nanoExecutable" to nanoExecutable.absolutePath,
+                            "nanoExecutableExists" to nanoExecutable.isFile,
+                            "nanoExecutableCanExecute" to nanoExecutable.canExecute(),
+                            "vimExecutable" to vimExecutable.absolutePath,
+                            "vimExecutableExists" to vimExecutable.isFile,
+                            "vimExecutableCanExecute" to vimExecutable.canExecute(),
+                            "tmuxExecutable" to tmuxExecutable.absolutePath,
+                            "tmuxExecutableExists" to tmuxExecutable.isFile,
+                            "tmuxExecutableCanExecute" to tmuxExecutable.canExecute()
                         )
                     )
                 }
@@ -2149,6 +2161,31 @@ class MainActivity: FlutterActivity() {
                                   fi
                                   command ssh-add "${'$'}@"
                                 }
+                                nano() {
+                                  if ! __termode_has_flag -f "${'$'}@" && ! __termode_has_flag --rcfile "${'$'}@" && [ ! -f "${'$'}HOME/.nanorc" ] && [ -f "${'$'}TERMODE_USR/etc/nanorc" ]; then
+                                    command nano --rcfile="${'$'}TERMODE_USR/etc/nanorc" "${'$'}@"
+                                  else
+                                    command nano "${'$'}@"
+                                  fi
+                                }
+                                vim() {
+                                  if ! __termode_has_flag -u "${'$'}@" && [ ! -f "${'$'}HOME/.vimrc" ] && [ -f "${'$'}TERMODE_USR/share/vim/vimrc" ]; then
+                                    command vim -u "${'$'}TERMODE_USR/share/vim/vimrc" "${'$'}@"
+                                  else
+                                    command vim "${'$'}@"
+                                  fi
+                                }
+                                vi() {
+                                  vim "${'$'}@"
+                                }
+                                tmux() {
+                                  if ! __termode_has_flag -f "${'$'}@" && [ ! -f "${'$'}HOME/.tmux.conf" ] && [ -f "${'$'}TERMODE_USR/etc/tmux.conf" ]; then
+                                    command tmux -f "${'$'}TERMODE_USR/etc/tmux.conf" "${'$'}@"
+                                  else
+                                    command tmux "${'$'}@"
+                                  fi
+                                }
+                                export -f __termode_prompt_dir __termode_osc7 __termode_has_flag ssh scp sftp ssh-add nano vim vi tmux >/dev/null 2>&1 || true
                                 if [ -f "${'$'}HOME/.bashrc" ]; then
                                   . "${'$'}HOME/.bashrc"
                                 fi
@@ -2234,7 +2271,10 @@ class MainActivity: FlutterActivity() {
                                 "npm_config_cache",
                                 "PYTHONUSERBASE",
                                 "PYTHONPATH",
-                                "PYTHONHOME"
+                                "PYTHONHOME",
+                                "VIM",
+                                "VIMRUNTIME",
+                                "TMUX_TMPDIR"
                             ),
                             arrayOf(
                                 "termode:\$ ",
@@ -2271,7 +2311,10 @@ class MainActivity: FlutterActivity() {
                                 java.io.File(homeDir, ".npm").absolutePath,
                                 pythonUserDir.absolutePath,
                                 "${java.io.File(usrDir, "lib/python3.14").absolutePath}:${java.io.File(usrDir, "lib/python3.14/site-packages").absolutePath}:${pythonUserLibDir.absolutePath}",
-                                usrDir.absolutePath
+                                usrDir.absolutePath,
+                                java.io.File(usrDir, "share/vim").absolutePath,
+                                java.io.File(usrDir, "share/vim/vim92").absolutePath,
+                                usrTmpDir.absolutePath
                             ),
                             cols,
                             rows

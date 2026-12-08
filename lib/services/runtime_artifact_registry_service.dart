@@ -135,6 +135,19 @@ class RuntimeArtifactRegistryService {
   static const String openSshProjectArchivePath =
       'tools/runtime-artifacts/openssh/arm64-v8a/openssh.tar.gz';
 
+  static const String editorMuxArtifactsRoot = 'tools/runtime-artifacts/editor-mux';
+  static const String bundledEditorMuxManifestAsset =
+      'tools/runtime-artifacts/editor-mux/arm64-v8a/manifest.json';
+  static const String bundledEditorMuxArchiveAsset =
+      'tools/runtime-artifacts/editor-mux/arm64-v8a/editor-mux.tar.gz';
+  static const String editorMuxProjectManifestPath =
+      'tools/runtime-artifacts/editor-mux/arm64-v8a/manifest.json';
+  static const String editorMuxProjectArchivePath =
+      'tools/runtime-artifacts/editor-mux/arm64-v8a/editor-mux.tar.gz';
+
+  /// Whether v0.94 declares the reviewed Editor & Multiplexer artifact (nano, vim, tmux).
+  bool bundledEditorMuxArtifactExists() => true;
+
   /// Whether v0.64 declares the reviewed Git artifact in Flutter assets.
   bool bundledGitArtifactExists() => true;
 
@@ -374,6 +387,24 @@ class RuntimeArtifactRegistryService {
   List<String> validateOpenSshManifest(Map<String, dynamic> manifest) =>
       _validateNativeBundleManifest(manifest, 'openssh');
 
+  Future<Map<String, dynamic>?> bundledEditorMuxManifest() =>
+      _readBundledOrProjectManifest(
+        bundledEditorMuxManifestAsset,
+        editorMuxProjectManifestPath,
+      );
+
+  Future<List<int>?> readBundledEditorMuxArchive() =>
+      _readBundledOrProjectArchive(
+        bundledEditorMuxArchiveAsset,
+        editorMuxProjectArchivePath,
+      );
+
+  Map<String, dynamic>? readProjectEditorMuxManifest() =>
+      _readJsonMap(editorMuxProjectManifestPath);
+
+  List<String> validateEditorMuxManifest(Map<String, dynamic> manifest) =>
+      _validateNativeBundleManifest(manifest, 'editor-mux');
+
   Future<CoreArtifactStatus> coreArtifactStatus() async {
     final abi = await currentAbi();
     Map<String, dynamic>? manifest = await bundledCoreManifest();
@@ -481,6 +512,62 @@ class RuntimeArtifactRegistryService {
       status: 'AVAILABLE',
       location: location,
       version: manifest['version']?.toString() ?? '10.6p2',
+      archiveSha256: manifest['archive_sha256']?.toString().toLowerCase(),
+      archiveBytes: manifest['archive_bytes'] as int?,
+    );
+  }
+
+  Future<EditorMuxArtifactStatus> editorMuxArtifactStatus() async {
+    final abi = await currentAbi();
+    Map<String, dynamic>? manifest = await bundledEditorMuxManifest();
+    var location = 'bundled';
+    if (manifest == null) {
+      manifest = readProjectEditorMuxManifest();
+      location = 'project';
+    }
+    if (manifest == null) {
+      return EditorMuxArtifactStatus(
+        available: false,
+        installable: false,
+        abi: abi,
+        source: 'none',
+        reason: 'No editor-mux artifact manifest found.',
+        status: 'UNAVAILABLE',
+        location: location,
+      );
+    }
+    final errors = validateEditorMuxManifest(manifest);
+    if (errors.isNotEmpty) {
+      return EditorMuxArtifactStatus(
+        available: true,
+        installable: false,
+        abi: abi,
+        source: manifest['source']?.toString() ?? 'bundled',
+        reason: 'Manifest invalid: ${errors.first}',
+        status: 'INVALID',
+        location: location,
+      );
+    }
+    if (abi != 'arm64-v8a') {
+      return EditorMuxArtifactStatus(
+        available: true,
+        installable: false,
+        abi: abi,
+        source: manifest['source']?.toString() ?? 'upstream-termux-bionic',
+        reason: 'Editor & Multiplexer bundle targets arm64-v8a (current ABI: $abi).',
+        status: 'INCOMPATIBLE',
+        location: location,
+      );
+    }
+    return EditorMuxArtifactStatus(
+      available: true,
+      installable: true,
+      abi: abi,
+      source: manifest['source']?.toString() ?? 'upstream-termux-bionic',
+      reason: 'Valid arm64-v8a editor-mux manifest and archive found.',
+      status: 'AVAILABLE',
+      location: location,
+      version: manifest['version']?.toString() ?? 'v0.94',
       archiveSha256: manifest['archive_sha256']?.toString().toLowerCase(),
       archiveBytes: manifest['archive_bytes'] as int?,
     );
@@ -1853,6 +1940,32 @@ class OpenSshArtifactStatus {
   final int? archiveBytes;
 
   const OpenSshArtifactStatus({
+    required this.available,
+    required this.installable,
+    required this.abi,
+    required this.source,
+    required this.reason,
+    required this.status,
+    required this.location,
+    this.version = '',
+    this.archiveSha256,
+    this.archiveBytes,
+  });
+}
+
+class EditorMuxArtifactStatus {
+  final bool available;
+  final bool installable;
+  final String abi;
+  final String source;
+  final String reason;
+  final String status;
+  final String location;
+  final String version;
+  final String? archiveSha256;
+  final int? archiveBytes;
+
+  const EditorMuxArtifactStatus({
     required this.available,
     required this.installable,
     required this.abi,

@@ -1,0 +1,40 @@
+{
+  "name": "editor-mux",
+  "version": "v0.94",
+  "termode_milestone": "v0.94",
+  "created_by": "Termode upstream Android Bionic native editor & multiplexer bundle",
+  "candidate": false,
+  "template_only": false,
+  "kind": "native-tool-bundle",
+  "abi": "arm64-v8a",
+  "source": "upstream-termux-bionic",
+  "executable_strategy": "native-library-dir",
+  "archive_name": "editor-mux.tar.gz",
+  "archive_sha256": "0b7e4c7dda81ff7c6aef86a6522d9c452a89c1b18200f7bc9e93734ef8daa313",
+  "archive_bytes": 3735785,
+  "vim_runtime_dir": "share/vim/vim92",
+  "binaries": [
+    {
+      "command": "nano",
+      "version": "9.3",
+      "executable_package_name": "libtermode_nano_exec.so",
+      "sha256": "f267ba9b16591ac86e3be77f806358e6534814e7d1a0caeba88f7c3e54998354",
+      "bytes": 432824
+    },
+    {
+      "command": "vim",
+      "version": "9.2.1450-1",
+      "executable_package_name": "libtermode_vim_exec.so",
+      "sha256": "28a73f92f55aefea8b4ceb4fd804885c5846273f7690bfa4305deb43b810952a",
+      "bytes": 4024824
+    },
+    {
+      "command": "tmux",
+      "version": "3.8",
+      "executable_package_name": "libtermode_tmux_exec.so",
+      "sha256": "fb73203faae7cb36c392b688f128e81e3bcfea4690f73bb62bd38250d2b4536f",
+      "bytes": 1255240
+    }
+  ],
+  "execution_policy_note": "Executable ELFs live in applicationInfo.nativeLibraryDir as libtermode_*_exec.so and are symlinked from usr/bin; shared libraries, nanorc, tmux.conf, and vim92 runtime files extract into usr/."
+}

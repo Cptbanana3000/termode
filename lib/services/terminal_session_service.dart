@@ -2357,6 +2357,7 @@ class TerminalSessionService extends ChangeNotifier {
     if (Platform.isAndroid) {
       await RuntimeBinaryPackageService().ensureCoreCliInstalled();
       await RuntimeBinaryPackageService().ensureOpenSshInstalled();
+      await RuntimeBinaryPackageService().ensureEditorMuxInstalled();
     }
 
     final effectiveCols =

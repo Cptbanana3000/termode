@@ -60,6 +60,9 @@ android {
             keepDebugSymbols += "**/libtermode_ssh_keyscan_exec.so"
             keepDebugSymbols += "**/libtermode_ssh_agent_exec.so"
             keepDebugSymbols += "**/libtermode_ssh_add_exec.so"
+            keepDebugSymbols += "**/libtermode_nano_exec.so"
+            keepDebugSymbols += "**/libtermode_vim_exec.so"
+            keepDebugSymbols += "**/libtermode_tmux_exec.so"
         }
     }
 }

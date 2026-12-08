@@ -113,6 +113,7 @@ class TermodeEngine {
     if (Platform.isAndroid) {
       await RuntimeBinaryPackageService().ensureCoreCliInstalled();
       await RuntimeBinaryPackageService().ensureOpenSshInstalled();
+      await RuntimeBinaryPackageService().ensureEditorMuxInstalled();
     }
     SettingsService().loadFromJson(null);
     _initialized = true;
@@ -360,6 +361,7 @@ class TermodeEngine {
     final pipInstalled = await pip.isPipAvailable();
     final coreCliInstalled = await packages.coreCliInstalled();
     final openSshInstalled = await packages.openSshInstalled();
+    final editorMuxInstalled = await packages.editorMuxInstalled();
     final osintDoc = await osint.doctor();
     final stackDoc = await stacks.doctor(workingDirectory: cwd);
     final npmDoc = await npm.doctor(workingDirectory: cwd);
@@ -367,7 +369,7 @@ class TermodeEngine {
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.93',
+      'engineMilestone': 'v0.94',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
@@ -375,6 +377,7 @@ class TermodeEngine {
         'shell': coreCliInstalled ? 'bash 5.3.20 (arm64-v8a)' : '/system/bin/sh',
         'coreCli': coreCliInstalled ? 'INSTALLED (bash, curl, jq, rg, sqlite3)' : 'AVAILABLE (not installed)',
         'openssh': openSshInstalled ? 'INSTALLED (ssh, scp, sftp, ssh-keygen, ssh-keyscan, ssh-agent, ssh-add)' : 'AVAILABLE (not installed)',
+        'editorMux': editorMuxInstalled ? 'INSTALLED (nano, vim, vi, vimdiff, tmux)' : 'AVAILABLE (not installed)',
         'git': gitInstalled ? 'INSTALLED (arm64-v8a + Smart-HTTP + SSH)' : 'AVAILABLE (not installed)',
         'node': nodeInstalled ? 'INSTALLED' : 'PROTOTYPE (v0.66)',
         'npm': npmInstalled ? 'INSTALLED' : 'PROTOTYPE (v0.67)',

@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)**.
-Added binary horizontal/vertical split panes per tab (`TerminalPaneNode` / `TerminalPaneTree`) with draggable dividers, per-pane independent PTYs and dynamic `SIGWINCH` resizing, full TUI DEC private mode support (`?2004` bracketed paste, `?1` DECCKM application cursor keys, `?1000`/`?1002`/`?1003` + `?1006` SGR mouse reporting, `?1004` focus events), `Ctrl+Shift+D/E/W/O` shortcuts, and Calypso bridge parity.
-The next milestone is **v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)**.
+Current milestone: **v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)**.
+Added authentic upstream Termux `arm64-v8a` `nano` 9.3, `vim` 9.2, and `tmux` 3.8 payloads in W^X-compliant `jniLibs`, bundled shared dependencies and runtime configs (`editor-mux.tar.gz`), automatic `$TERMODE_USR/etc/nanorc` and `VIM`/`VIMRUNTIME`/`TMUX_TMPDIR` sandbox isolation, bash wrapper functions, and `RuntimeBinaryPackageService` / Calypso bridge diagnostics.
+The next milestone is **v0.95 Background Execution & Android Foreground Service**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -102,9 +102,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.90 Terminal UX & TUI Polish
 - v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`: `bash`, `curl`, `jq`, `ripgrep`, `sqlite3`)
 - v0.92 OpenSSH & Git over SSH (`git@` Remotes)
-- v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting) (current)
-- v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`) (next)
-- v0.95 Background Execution & Android Foreground Service
+- v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)
+- v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`) (current)
+- v0.95 Background Execution & Android Foreground Service (next)
 - v0.96 Advanced Git Workflows & Conflict Resolution UI
 - v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)
 - v0.98 Security, Storage & Performance Hardening

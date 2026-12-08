@@ -529,6 +529,8 @@ class _TerminalViewState extends State<TerminalView> {
 
     return Text.rich(
       TextSpan(style: baseStyle, children: spans),
+      softWrap: false,
+      overflow: TextOverflow.clip,
     );
   }
 
@@ -559,19 +561,25 @@ class _TerminalViewState extends State<TerminalView> {
                 availableHeight.isFinite &&
                 availableWidth > 0 &&
                 availableHeight > 0) {
+              final textScaler = MediaQuery.textScalerOf(context);
               final painter = TextPainter(
                 text: TextSpan(text: 'M', style: baseStyle),
                 textDirection: TextDirection.ltr,
+                textScaler: textScaler,
               )..layout();
               final charWidth = painter.width > 0
                   ? painter.width
-                  : settings.fontSize * 0.6;
+                  : textScaler.scale(settings.fontSize) * 0.6;
               final rowHeight =
                   (painter.height > 0
                       ? painter.height
-                      : settings.fontSize * settings.lineHeight) +
+                      : textScaler.scale(settings.fontSize) *
+                            settings.lineHeight) +
                   4.0;
-              final cols = (availableWidth / charWidth).floor().clamp(20, 400);
+              final cols = ((availableWidth / charWidth).floor() - 1).clamp(
+                20,
+                400,
+              );
               final rows = (availableHeight / rowHeight).floor().clamp(8, 200);
               _lastCharWidth = charWidth;
               _lastRowHeight = rowHeight;
