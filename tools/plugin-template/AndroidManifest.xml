@@ -1,0 +1,31 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.termode.plugin.toolchain">
+
+    <application
+        android:label="Termode Toolchain Plugin"
+        android:hasCode="false"
+        android:extractNativeLibs="true">
+
+        <activity
+            android:name="android.app.Activity"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="com.termode.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.termode.plugin.id"
+                android:value="toolchain-sample" />
+            <meta-data
+                android:name="com.termode.plugin.name"
+                android:value="Termode C/Build Toolchain Sample" />
+            <meta-data
+                android:name="com.termode.plugin.version"
+                android:value="1.0.0" />
+            <meta-data
+                android:name="com.termode.plugin.commands"
+                android:value="make,clang" />
+        </activity>
+    </application>
+</manifest>

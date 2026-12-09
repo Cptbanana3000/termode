@@ -14,6 +14,7 @@ import '../widgets/file_explorer_drawer.dart';
 import '../widgets/dev_preview_sheet.dart';
 import '../widgets/git_credentials_dialog.dart';
 import '../widgets/git_workflow_sheet.dart';
+import '../widgets/toolchain_plugins_sheet.dart';
 import 'settings_screen.dart';
 import 'help_screen.dart';
 import 'quick_editor_screen.dart';
@@ -947,6 +948,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ? _sessionService.activeSession.preferredWorkingDirectory
                             : null,
                       ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.extension_outlined, color: Colors.white),
+                      tooltip: 'Toolchains & W^X Plugins',
+                      onPressed: () => ToolchainPluginsSheet.show(context),
                     ),
                     IconButton(
                       icon: const Icon(Icons.vpn_key_outlined, color: Colors.white),

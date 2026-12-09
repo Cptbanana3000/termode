@@ -26,6 +26,7 @@ import 'services/git_remote_transport_service.dart';
 import 'services/git_credential_service.dart';
 import 'services/git_ssh_service.dart';
 import 'services/termode_git_service.dart';
+import 'services/toolchain_plugin_service.dart';
 import 'services/package_registry_service.dart';
 
 export 'services/termode_git_service.dart';
@@ -82,6 +83,9 @@ class TermodeEngine {
 
   /// Direct access to structured Git service (status, diff, staging, commits, branches).
   TermodeGitService get git => TermodeGitService();
+
+  /// Direct access to W^X companion plugin discovery and compiler strategy evaluation.
+  ToolchainPluginService get plugins => ToolchainPluginService();
 
   /// Direct access to authentic Git remote operations and transports.
   GitRemoteTransportService get gitRemote => GitRemoteTransportService();
@@ -368,10 +372,11 @@ class TermodeEngine {
     final npmDoc = await npm.doctor(workingDirectory: cwd);
     final activeServers = await devServers.listServers();
     final bgStatus = await BackgroundExecutionService().refreshStatus();
+    final pluginEval = await plugins.evaluateWxEnvironment();
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.96',
+      'engineMilestone': 'v0.97',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
@@ -398,6 +403,11 @@ class TermodeEngine {
         'activeDevServers': activeServers.length,
       },
       'background': bgStatus.toJson(),
+      'toolchainStrategy': {
+        'wxProbe': pluginEval.toJson(),
+        'discoveredPlugins': plugins.plugins.length,
+        'mountedPluginCommands': plugins.mountedCommands,
+      },
       'stack': {
         'detected': stackDoc.detectedStackName ?? 'none',
         'hasPackageJson': stackDoc.hasPackageJson,

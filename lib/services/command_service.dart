@@ -34,6 +34,7 @@ import 'git_remote_transport_service.dart';
 import 'git_credential_service.dart';
 import 'git_ssh_service.dart';
 import 'termode_git_service.dart';
+import 'toolchain_plugin_service.dart';
 import 'npm_package_service.dart';
 import 'dev_stack_service.dart';
 import 'dev_server_service.dart';
@@ -535,17 +536,27 @@ class CommandService {
     'micro',
   ];
 
-  String _toolchainStatusOutput() {
+  Future<String> _toolchainStatusOutput() async {
+    final pkg = RuntimeBinaryPackageService();
+    final pluginSvc = ToolchainPluginService();
+    final plugins = await pluginSvc.discoverPlugins();
+    final bashReady = await pkg.coreCliInstalled();
+    final sshReady = await pkg.openSshInstalled();
+    final editorMuxReady = await pkg.editorMuxInstalled();
+    final gitReady = await pkg.gitInstalled();
+    final nodeReady = await pkg.nodeInstalled();
+    final pythonReady = await pkg.pythonInstalled();
     return '=== Toolchain Status ===\n'
         'Runtime package installer: prototype ready\n'
         'Git source prep: Git ${GitBuildService.selectedGitVersion} selected\n'
-        'Git: verified local-only arm64 package available\n'
-        'Node.js: planned\n'
-        'npm: planned\n'
-        'Python: planned\n'
-        'curl/wget: planned\n'
-        'Editors: planned\n'
-        'Overall: ARCHITECTURE PHASE';
+        'Core CLI (bash/curl/jq/rg/sqlite3): ${bashReady ? "INSTALLED" : "AVAILABLE"}\n'
+        'Git 2.44.0 (Smart-HTTP + SSH): ${gitReady ? "INSTALLED" : "AVAILABLE"}\n'
+        'OpenSSH 10.6p2: ${sshReady ? "INSTALLED" : "AVAILABLE"}\n'
+        'Editors & tmux (nano/vim/tmux): ${editorMuxReady ? "INSTALLED" : "AVAILABLE"}\n'
+        'Node.js: ${nodeReady ? "INSTALLED" : "planned"}\n'
+        'Python: ${pythonReady ? "INSTALLED" : "planned"}\n'
+        'W^X Plugin APKs: ${plugins.length} discovered (mounted: ${pluginSvc.mountedCommands.length})\n'
+        'Overall: ${(nodeReady || pythonReady || bashReady) ? "OPERATIONAL (v0.97 W^X Strategy)" : "ARCHITECTURE PHASE"}';
   }
 
   String _toolchainListOutput() {
@@ -621,22 +632,22 @@ class CommandService {
 
   Future<String> _toolchainDoctorOutput() async {
     final initialized = await RuntimePrefixService().isInitialized();
+    final pluginSvc = ToolchainPluginService();
+    final probe = await pluginSvc.evaluateWxEnvironment();
+    final mounted = await pluginSvc.syncPlugins();
     return '=== Toolchain Doctor ===\n'
         'Runtime package installer: prototype ready\n'
         'Git source prep: Git ${GitBuildService.selectedGitVersion} selected\n'
-        'Git build inputs: source/zlib/Perl/NDK verified\n'
-        'Git: verified local-only arm64 package available\n'
-        'Node.js: planned (not installed)\n'
-        'npm: planned (not installed)\n'
-        'Python: planned (not installed)\n'
-        'curl/wget: planned (not installed)\n'
-        'Editors: planned (not installed)\n'
+        'Target ABI / SDK: ${probe.abi} / API ${probe.targetSdk}\n'
+        'Core Signed ELFs: ${probe.verifiedNativeBinaries}/${probe.expectedNativeBinaries} verified\n'
+        'Writable storage W^X: ${probe.writableStorageExecBlocked ? "ENFORCED (noexec)" : "HOST/UNRESTRICTED"}\n'
+        'Companion W^X Plugins: ${pluginSvc.plugins.length} discovered (${mounted.length} commands mounted)\n'
         'Prefix: ${initialized ? 'OK' : 'NOT INITIALIZED'}\n'
         'PATH overlay: ${initialized ? 'ready' : 'limited'}\n'
         'Env: ${initialized ? 'ready' : 'limited'}\n'
         'Bin dir: ${initialized ? 'ready' : 'limited'}\n'
-        'Note: Git and hello-bin are enabled; other toolchains remain planned.\n'
-        'Overall: PROTOTYPE READY';
+        'Compiler strategy: ${probe.compilerInstalled ? "Detected ${probe.detectedCompilers.join(", ")}" : "Companion Plugin APK / npm & PyPI"}\n'
+        'Overall: ${initialized ? "HEALTHY" : "PROTOTYPE READY"}';
   }
 
   String _runtimeInstallHelpOutput() {
@@ -5144,7 +5155,37 @@ class CommandService {
         return CommandResult(output: await _stackDoctorOutput());
 
       case 'toolchain-status':
-        return CommandResult(output: _toolchainStatusOutput());
+        return CommandResult(output: await _toolchainStatusOutput());
+
+      case 'toolchain-eval':
+        return CommandResult(
+          output: await ToolchainPluginService().formatCompilerEvalReport(),
+        );
+
+      case 'plugin-list':
+      case 'plugin-verify':
+        return CommandResult(
+          output: await ToolchainPluginService().formatPluginListReport(),
+        );
+
+      case 'plugin-scan':
+        final mounted = await ToolchainPluginService().syncPlugins();
+        final listOut = await ToolchainPluginService().formatPluginListReport();
+        return CommandResult(
+          output: '$listOut\nMounted commands: ${mounted.isEmpty ? "none" : mounted.join(", ")}',
+        );
+
+      case 'plugin-trust':
+        if (args.isEmpty) {
+          return CommandResult(
+            output: 'Usage: plugin-trust <signer-sha256>',
+            isError: true,
+          );
+        }
+        await ToolchainPluginService().trustSigner(args.first);
+        return CommandResult(
+          output: 'Pinned trusted plugin signer: ${args.first}',
+        );
 
       case 'toolchain-list':
         return CommandResult(output: _toolchainListOutput());

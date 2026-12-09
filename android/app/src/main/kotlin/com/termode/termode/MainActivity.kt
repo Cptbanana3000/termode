@@ -2389,7 +2389,7 @@ class MainActivity: FlutterActivity() {
                                 java.io.File(usrDir, "share/git-core/templates").absolutePath,
                                 gitSshCommand,
                                 configDir.absolutePath,
-                                "${java.io.File(usrDir, "lib").absolutePath}:${applicationInfo.nativeLibraryDir}",
+                                buildRuntimeLdLibraryPath(usrDir),
                                 "/dev/null",
                                 "/system/etc/security/cacerts",
                                 "${java.io.File(usrDir, "lib/node_modules").absolutePath}:${npmGlobalLibDir.absolutePath}",
@@ -2788,6 +2788,54 @@ class MainActivity: FlutterActivity() {
                         }
                     }
                 }
+                "discoverToolchainPlugins" -> {
+                    thread {
+                        try {
+                            val plugins = ToolchainPluginBridge.discoverPlugins(this)
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(plugins)
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("PLUGIN_DISCOVERY_ERROR", e.message, null)
+                            }
+                        }
+                    }
+                }
+                "syncPluginSymlinks" -> {
+                    val rawMounts = call.argument<Map<String, String>>("mounts") ?: emptyMap()
+                    val rawLibDirs = call.argument<List<String>>("libDirs") ?: emptyList()
+                    thread {
+                        try {
+                            val summary = ToolchainPluginBridge.syncPluginSymlinks(
+                                this,
+                                mounts = rawMounts,
+                                libDirs = rawLibDirs
+                            )
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(summary)
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("PLUGIN_SYNC_ERROR", e.message, null)
+                            }
+                        }
+                    }
+                }
+                "evaluateWxExecutionEnvironment" -> {
+                    thread {
+                        try {
+                            val probe = ToolchainPluginBridge.evaluateWxExecutionEnvironment(this)
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(probe)
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("WX_PROBE_ERROR", e.message, null)
+                            }
+                        }
+                    }
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -2874,6 +2922,12 @@ class MainActivity: FlutterActivity() {
         } else if (TermodeForegroundService.isServiceRunning && !TermodeForegroundService.isWakeLockHeld) {
             TermodeForegroundService.stop(this)
         }
+    }
+
+    private fun buildRuntimeLdLibraryPath(usrDir: java.io.File): String {
+        val base = "${java.io.File(usrDir, "lib").absolutePath}:${applicationInfo.nativeLibraryDir}"
+        val pluginDirs = ToolchainPluginBridge.readPluginLdPath(usrDir)
+        return if (pluginDirs.isNotEmpty()) "$base:$pluginDirs" else base
     }
 
     private fun stopAllRuntimeProcessesForExit() {

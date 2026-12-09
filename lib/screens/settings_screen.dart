@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/background_execution_service.dart';
 import '../services/settings_service.dart';
+import '../widgets/toolchain_plugins_sheet.dart';
 import '../services/terminal_session_service.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -619,6 +620,30 @@ class SettingsScreen extends StatelessWidget {
                     ],
                   );
                 },
+              ),
+
+              const SizedBox(height: 30),
+              const Text(
+                'Toolchains & Plugins',
+                style: TextStyle(
+                  color: Color(0xFF5AF78E),
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const Divider(color: Color(0xFF2D2D2D), height: 30),
+              ListTile(
+                title: const Text(
+                  'Toolchains & W^X Plugins',
+                  style: TextStyle(color: Colors.white),
+                ),
+                subtitle: const Text(
+                  'Inspect companion APKs, run W^X kernel probe, and review compiler strategy',
+                  style: TextStyle(color: Colors.white60),
+                ),
+                trailing: Icon(Icons.extension_outlined, color: settings.primaryColor),
+                onTap: () => ToolchainPluginsSheet.show(context),
               ),
 
               const SizedBox(height: 30),
