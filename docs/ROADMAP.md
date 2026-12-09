@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)**.
-Added Android `com.termode.PLUGIN` companion APK discovery and signing-certificate verification ([ToolchainPluginBridge.kt](android/app/src/main/kotlin/com/termode/termode/ToolchainPluginBridge.kt)), safe `$TERMODE_BIN` symlink & `LD_LIBRARY_PATH` mounting, live kernel `noexec` W^X probe (`evaluateWxExecutionEnvironment`), [toolchain_plugin_service.dart](lib/services/toolchain_plugin_service.dart), **Toolchains & W^X Plugins** UI ([toolchain_plugins_sheet.dart](lib/widgets/toolchain_plugins_sheet.dart)), `toolchain-eval` / `plugin-*` CLI commands, and a companion APK template in [tools/plugin-template/](tools/plugin-template/README.md).
-The next milestone is **v0.98 Security, Storage & Performance Hardening**.
+Current milestone: **v0.98 Security, Storage & Performance Hardening**.
+Hardened network cleartext policy to loopback-only (`network_security_config.xml`), disabled unencrypted backups (`android:allowBackup="false"`), added atomic `.tmp` + `.bak` recovery persistence (`PersistenceService`), restricted credential file writes (`0600`) with token/PEM secret redaction (`GitCredentialService.redactSecrets`), upgraded native PTY streaming to a 16 KB UTF-8 boundary-safe decoder (`MainActivity.kt`), and added `StatFs` storage audits + safe cache cleanup (`HardeningService`, `hardening-status`, `hardening-doctor`, `storage-audit`, `cache-clean`, and Settings UI).
+The next milestone is **v0.99 Standalone `v1.0` Release Candidate & Hardware QA**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -106,9 +106,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)
 - v0.95 Background Execution & Android Foreground Service
 - v0.96 Advanced Git Workflows & Conflict Resolution UI
-- v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation) (current)
-- v0.98 Security, Storage & Performance Hardening (next)
-- v0.99 Standalone `v1.0` Release Candidate & Hardware QA
+- v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)
+- v0.98 Security, Storage & Performance Hardening (current)
+- v0.99 Standalone `v1.0` Release Candidate & Hardware QA (next)
 - Post-v1.0: Calypso IDE Integration (Phase 2) & Community Package Repository
 
 v0.62 resolves compile blockers (missing headers/libraries like OpenSSL, thread cancellation under Bionic, sync_file_range) and successfully compiles a real Git 2.44.0 arm64-v8a binary under Git Bash using a minimal-local build strategy. See [Git Bash Build Fixes Status](GIT_BASH_BUILD_FIXES_STATUS.md) and [Git Bash Build Logs](GIT_BASH_BUILD_LOGS.md).

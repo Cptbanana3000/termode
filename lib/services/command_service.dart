@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter/services.dart';
 import 'background_execution_service.dart';
 import 'command_catalog.dart';
+import 'hardening_service.dart';
 import 'virtual_filesystem.dart';
 import 'native_command_service.dart';
 import 'runtime_bootstrap_service.dart';
@@ -3398,16 +3399,22 @@ class CommandService {
     final mode = TerminalSessionService().activeSession.isPtyInteractionActive
         ? 'REAL PTY'
         : 'NORMAL';
-    return '=== Termode Bug Report ===\n'
-        'Termode version: v0.64\n'
-        'Android ABI: $abi\n'
-        'Runtime status: $runtimeStatus\n'
-        'Package doctor: $packageStatus\n'
-        'Workspace doctor: $workspaceStatus\n'
-        'Session doctor: $sessionStatus\n'
-        'Recent mode/badge: $mode\n\n'
-        'Copy this output when reporting a bug.\n'
-        'Private env vars, tokens, and full file paths are not included.';
+    final hardeningStatus = _statusFromDoctorOutput(
+      await HardeningService().formatHardeningReport(includeDoctorHeader: true),
+    );
+    return GitCredentialService.redactSecrets(
+      '=== Termode Bug Report ===\n'
+      'Termode version: v0.64\n'
+      'Android ABI: $abi\n'
+      'Runtime status: $runtimeStatus\n'
+      'Package doctor: $packageStatus\n'
+      'Workspace doctor: $workspaceStatus\n'
+      'Session doctor: $sessionStatus\n'
+      'Hardening doctor: $hardeningStatus\n'
+      'Recent mode/badge: $mode\n\n'
+      'Copy this output when reporting a bug.\n'
+      'Private env vars, tokens, and full file paths are not included.',
+    );
   }
 
   String _qaChecklistOutput() {
@@ -5343,6 +5350,35 @@ class CommandService {
       case 'bg-status':
       case 'foreground-status':
         return _handleBackgroundCommand(args);
+
+      case 'hardening-status':
+        return CommandResult(
+          output: await HardeningService().formatHardeningReport(),
+        );
+
+      case 'hardening-doctor':
+        final out = await HardeningService().formatHardeningReport(
+          includeDoctorHeader: true,
+        );
+        return CommandResult(
+          output: out,
+          isError: out.contains('NEEDS ATTENTION'),
+        );
+
+      case 'storage-audit':
+        return CommandResult(
+          output: await HardeningService().formatStorageAuditReport(),
+        );
+
+      case 'cache-clean':
+        final cleaned = await HardeningService().cleanCaches();
+        return CommandResult(
+          output: '=== Cache Clean ===\n'
+              'Deleted entries: ${cleaned.deletedEntries}\n'
+              'Freed space: ${StorageAuditReport.formatBytes(cleaned.freedBytes)}\n'
+              'Remaining temp: ${StorageAuditReport.formatBytes(cleaned.afterAudit.tmpBytes)}\n'
+              'Remaining package caches: ${StorageAuditReport.formatBytes(cleaned.afterAudit.packageCacheBytes)}',
+        );
 
       case 'status':
         return CommandResult(output: await _statusOutput());

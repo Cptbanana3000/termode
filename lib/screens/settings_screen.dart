@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/background_execution_service.dart';
+import '../services/hardening_service.dart';
 import '../services/settings_service.dart';
 import '../widgets/toolchain_plugins_sheet.dart';
 import '../services/terminal_session_service.dart';
@@ -644,6 +645,87 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 trailing: Icon(Icons.extension_outlined, color: settings.primaryColor),
                 onTap: () => ToolchainPluginsSheet.show(context),
+              ),
+
+              const SizedBox(height: 30),
+              const Text(
+                'Security, Storage & Hardening',
+                style: TextStyle(
+                  color: Color(0xFF5AF78E),
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const Divider(color: Color(0xFF2D2D2D), height: 30),
+              ListTile(
+                title: const Text(
+                  'Security & Hardening Audit',
+                  style: TextStyle(color: Colors.white),
+                ),
+                subtitle: const Text(
+                  'Inspect allowBackup=false, loopback-only cleartext, atomic storage, and 16KB PTY stream',
+                  style: TextStyle(color: Colors.white60),
+                ),
+                trailing: Icon(Icons.shield_outlined, color: settings.primaryColor),
+                onTap: () async {
+                  final report = await HardeningService().formatHardeningReport();
+                  if (!context.mounted) return;
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: const Color(0xFF18181B),
+                      title: Text(
+                        'Hardening Audit',
+                        style: TextStyle(
+                          color: settings.primaryColor,
+                          fontFamily: 'monospace',
+                          fontSize: 16,
+                        ),
+                      ),
+                      content: SingleChildScrollView(
+                        child: Text(
+                          report,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                title: const Text(
+                  'Clean Runtime Caches',
+                  style: TextStyle(color: Colors.white),
+                ),
+                subtitle: const Text(
+                  'Reclaim stale temp files, npm cache, and pip cache while keeping tmux sockets',
+                  style: TextStyle(color: Colors.white60),
+                ),
+                trailing: Icon(Icons.cleaning_services_outlined, color: settings.primaryColor),
+                onTap: () async {
+                  final cleaned = await HardeningService().cleanCaches();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Removed ${cleaned.deletedEntries} entries '
+                        '(${StorageAuditReport.formatBytes(cleaned.freedBytes)} freed)',
+                      ),
+                      backgroundColor: settings.primaryColor,
+                    ),
+                  );
+                },
               ),
 
               const SizedBox(height: 30),

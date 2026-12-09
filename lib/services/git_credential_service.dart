@@ -139,9 +139,12 @@ class GitCredentialService {
       ),
     );
 
-    // Save back to file
+    // Save back to file atomically with strict owner-only permissions
     final lines = credentials.map((c) => c.toStoreLine()).join('\n');
-    await file.writeAsString(lines.isEmpty ? '' : '$lines\n', flush: true);
+    await _writeRestrictedCredentialsFile(
+      file,
+      lines.isEmpty ? '' : '$lines\n',
+    );
   }
 
   /// Deletes credential for a host.
@@ -156,10 +159,52 @@ class GitCredentialService {
 
     if (credentials.length != initialCount) {
       final lines = credentials.map((c) => c.toStoreLine()).join('\n');
-      await file.writeAsString(lines.isEmpty ? '' : '$lines\n', flush: true);
+      await _writeRestrictedCredentialsFile(
+        file,
+        lines.isEmpty ? '' : '$lines\n',
+      );
       return true;
     }
     return false;
+  }
+
+  Future<void> _writeRestrictedCredentialsFile(File file, String content) async {
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(content, flush: true);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['600', tmp.path]);
+      } catch (_) {}
+    }
+    if (await file.exists()) {
+      await file.delete();
+    }
+    await tmp.rename(file.path);
+  }
+
+  /// Scrubs embedded URL tokens, PAT prefixes, Bearer headers, and PEM private
+  /// keys before diagnostic/bug-report output leaves the device.
+  static String redactSecrets(String input) {
+    var out = input;
+    out = out.replaceAll(
+      RegExp(r'(https?://[^:\s/@]+:)([^@\s]+)(@)', caseSensitive: false),
+      r'$1***REDACTED***$3',
+    );
+    out = out.replaceAll(
+      RegExp(r'\b(gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,})'),
+      '***REDACTED_TOKEN***',
+    );
+    out = out.replaceAll(
+      RegExp(r'(Authorization:\s*Bearer\s+)([^\s\r\n]+)', caseSensitive: false),
+      r'$1***REDACTED***',
+    );
+    out = out.replaceAll(
+      RegExp(
+        r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----',
+      ),
+      '-----BEGIN PRIVATE KEY-----\n***REDACTED***\n-----END PRIVATE KEY-----',
+    );
+    return out;
   }
 
   /// Lists all stored Git credentials.

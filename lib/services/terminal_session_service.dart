@@ -84,9 +84,11 @@ class TerminalSessionService extends ChangeNotifier {
     return 'user@termode:${vfs.getPromptPath()}\$ ';
   }
 
+  Timer? _saveDebounceTimer;
+
   TerminalSessionService._internal() {
     _createNewSession();
-    // Auto-save state when Settings change
+    // Auto-save state when Settings change (serialized atomically by PersistenceService)
     SettingsService().addListener(saveState);
 
     // Register PTY output event handlers
@@ -1591,7 +1593,19 @@ class TerminalSessionService extends ChangeNotifier {
 
   // Persistence Operations
 
+  /// Schedules a debounced `saveState()` to coalesce bursty UI/settings writes.
+  void scheduleSaveState({
+    Duration delay = const Duration(milliseconds: 350),
+  }) {
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = Timer(delay, () {
+      unawaited(saveState());
+    });
+  }
+
   Future<void> saveState() async {
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = null;
     final settings = SettingsService();
     for (final session in _sessions) {
       _trimSessionScrollback(session);
@@ -1685,6 +1699,8 @@ class TerminalSessionService extends ChangeNotifier {
   }
 
   void clearMemoryStateForTesting() {
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = null;
     _sessions.clear();
     _tabs.clear();
     _lastViewportCols = null;

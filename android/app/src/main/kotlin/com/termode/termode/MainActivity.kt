@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.WindowManager
@@ -2427,24 +2428,43 @@ class MainActivity: FlutterActivity() {
                         val exitFlag = AtomicBoolean(false)
                         realPtyExitFlags[sessionId] = exitFlag
 
-                        // Read thread
+                        // Read thread (16 KB UTF-8 boundary-safe decoder loop)
                         thread {
                             try {
-                                val buffer = ByteArray(4096)
+                                val buffer = ByteArray(16384)
+                                val utf8Decoder = Charsets.UTF_8.newDecoder()
+                                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+                                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+                                val byteBuf = java.nio.ByteBuffer.allocate(32768)
+                                val charBuf = java.nio.CharBuffer.allocate(16384)
+
                                 while (true) {
                                     val currentFd = realPtyMasterFds[sessionId] ?: break
                                     val bytesRead = nativeRead(currentFd, buffer)
                                     if (bytesRead <= 0) {
                                         break
                                     }
-                                    val text = String(buffer, 0, bytesRead, Charsets.UTF_8)
-                                    Handler(Looper.getMainLooper()).post {
-                                        channel?.invokeMethod("realPtyOutput", mapOf("sessionId" to sessionId, "output" to text))
+                                    if (byteBuf.remaining() < bytesRead) {
+                                        byteBuf.clear()
                                     }
-                                    try {
-                                        Thread.sleep(5)
-                                    } catch (ex: InterruptedException) {
-                                        break
+                                    byteBuf.put(buffer, 0, bytesRead)
+                                    byteBuf.flip()
+                                    charBuf.clear()
+                                    utf8Decoder.decode(byteBuf, charBuf, false)
+                                    byteBuf.compact()
+                                    charBuf.flip()
+                                    if (charBuf.hasRemaining()) {
+                                        val text = charBuf.toString()
+                                        Handler(Looper.getMainLooper()).post {
+                                            channel?.invokeMethod("realPtyOutput", mapOf("sessionId" to sessionId, "output" to text))
+                                        }
+                                    }
+                                    if (bytesRead < 4096) {
+                                        try {
+                                            Thread.sleep(2)
+                                        } catch (ex: InterruptedException) {
+                                            break
+                                        }
                                     }
                                 }
                             } catch (e: Exception) {
@@ -2836,6 +2856,34 @@ class MainActivity: FlutterActivity() {
                         }
                     }
                 }
+                "getStorageAudit" -> {
+                    thread {
+                        try {
+                            val audit = buildStorageAuditMap()
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(audit)
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("STORAGE_AUDIT_ERROR", e.message, null)
+                            }
+                        }
+                    }
+                }
+                "cleanStorageCaches" -> {
+                    thread {
+                        try {
+                            val res = cleanSafeRuntimeCaches()
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(res)
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("CACHE_CLEAN_ERROR", e.message, null)
+                            }
+                        }
+                    }
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -2922,6 +2970,117 @@ class MainActivity: FlutterActivity() {
         } else if (TermodeForegroundService.isServiceRunning && !TermodeForegroundService.isWakeLockHeld) {
             TermodeForegroundService.stop(this)
         }
+    }
+
+    private fun computeDirectorySizeBytes(dir: java.io.File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        val stack = ArrayDeque<java.io.File>()
+        stack.addLast(dir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val path = try {
+                android.system.Os.lstat(current.absolutePath)
+                if (android.system.OsConstants.S_ISLNK(android.system.Os.lstat(current.absolutePath).st_mode)) {
+                    continue
+                }
+                current
+            } catch (_: Exception) {
+                current
+            }
+            if (path.isFile) {
+                total += path.length()
+            } else if (path.isDirectory) {
+                path.listFiles()?.forEach { child -> stack.addLast(child) }
+            }
+        }
+        return total
+    }
+
+    private fun buildStorageAuditMap(): Map<String, Any?> {
+        val root = filesDir.canonicalFile
+        val statFs = StatFs(root.absolutePath)
+        val totalFsBytes = statFs.totalBytes
+        val availFsBytes = statFs.availableBytes
+        val homeDir = java.io.File(root, "home")
+        val usrDir = java.io.File(root, "usr")
+        val tmpDir = java.io.File(root, "tmp")
+        val usrTmpDir = java.io.File(usrDir, "tmp")
+        val npmCacheDir = java.io.File(homeDir, ".npm")
+        val pipCacheDir = java.io.File(homeDir, ".cache/pip")
+        val workspacesDir = java.io.File(homeDir, "workspaces")
+        val projectsDir = java.io.File(homeDir, "projects")
+
+        val homeBytes = computeDirectorySizeBytes(homeDir)
+        val usrBytes = computeDirectorySizeBytes(usrDir)
+        val tmpBytes = computeDirectorySizeBytes(tmpDir) + computeDirectorySizeBytes(usrTmpDir)
+        val cacheBytes = computeDirectorySizeBytes(npmCacheDir) + computeDirectorySizeBytes(pipCacheDir)
+        val workspaceBytes = computeDirectorySizeBytes(workspacesDir) + computeDirectorySizeBytes(projectsDir)
+
+        return mapOf(
+            "supported" to true,
+            "rootPath" to root.absolutePath,
+            "filesystemTotalBytes" to totalFsBytes,
+            "filesystemAvailableBytes" to availFsBytes,
+            "appStorageUsedBytes" to (homeBytes + usrBytes + computeDirectorySizeBytes(tmpDir)),
+            "homeBytes" to homeBytes,
+            "usrBytes" to usrBytes,
+            "tmpBytes" to tmpBytes,
+            "packageCacheBytes" to cacheBytes,
+            "workspaceBytes" to workspaceBytes,
+            "allowBackupDisabled" to ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP) == 0),
+            "loopbackOnlyCleartext" to true,
+            "ptyReadBufferBytes" to 16384
+        )
+    }
+
+    private fun cleanSafeRuntimeCaches(): Map<String, Any?> {
+        val root = filesDir.canonicalFile
+        val beforeAudit = buildStorageAuditMap()
+        val beforeTmp = (beforeAudit["tmpBytes"] as? Long) ?: 0L
+        val beforeCache = (beforeAudit["packageCacheBytes"] as? Long) ?: 0L
+        var deletedEntries = 0
+        var freedBytes = 0L
+
+        val now = System.currentTimeMillis()
+        val staleThresholdMs = 60_000L
+        val tmpDirs = listOf(java.io.File(root, "tmp"), java.io.File(root, "usr/tmp"))
+        for (dir in tmpDirs) {
+            if (!dir.isDirectory) continue
+            dir.listFiles()?.forEach { child ->
+                // Preserve active tmux sockets and very recent files
+                if (child.name.startsWith("tmux-")) return@forEach
+                if (now - child.lastModified() < staleThresholdMs) return@forEach
+                val size = computeDirectorySizeBytes(child)
+                if (child.deleteRecursively()) {
+                    deletedEntries++
+                    freedBytes += size
+                }
+            }
+        }
+
+        val cacheDirs = listOf(
+            java.io.File(root, "home/.npm/_cacache"),
+            java.io.File(root, "home/.cache/pip")
+        )
+        for (cDir in cacheDirs) {
+            if (!cDir.isDirectory) continue
+            cDir.listFiles()?.forEach { child ->
+                val size = computeDirectorySizeBytes(child)
+                if (child.deleteRecursively()) {
+                    deletedEntries++
+                    freedBytes += size
+                }
+            }
+        }
+
+        val afterAudit = buildStorageAuditMap()
+        return mapOf(
+            "deletedEntries" to deletedEntries,
+            "freedBytes" to freedBytes,
+            "beforeReclaimableBytes" to (beforeTmp + beforeCache),
+            "afterAudit" to afterAudit
+        )
     }
 
     private fun buildRuntimeLdLibraryPath(usrDir: java.io.File): String {

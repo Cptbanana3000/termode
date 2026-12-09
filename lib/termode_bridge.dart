@@ -27,6 +27,7 @@ import 'services/git_credential_service.dart';
 import 'services/git_ssh_service.dart';
 import 'services/termode_git_service.dart';
 import 'services/toolchain_plugin_service.dart';
+import 'services/hardening_service.dart';
 import 'services/package_registry_service.dart';
 
 export 'services/termode_git_service.dart';
@@ -86,6 +87,9 @@ class TermodeEngine {
 
   /// Direct access to W^X companion plugin discovery and compiler strategy evaluation.
   ToolchainPluginService get plugins => ToolchainPluginService();
+
+  /// Direct access to security, storage, and performance hardening diagnostics.
+  HardeningService get hardening => HardeningService();
 
   /// Direct access to authentic Git remote operations and transports.
   GitRemoteTransportService get gitRemote => GitRemoteTransportService();
@@ -373,10 +377,11 @@ class TermodeEngine {
     final activeServers = await devServers.listServers();
     final bgStatus = await BackgroundExecutionService().refreshStatus();
     final pluginEval = await plugins.evaluateWxEnvironment();
+    final hardeningAudit = await hardening.runHardeningAudit();
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.97',
+      'engineMilestone': 'v0.98',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
@@ -408,6 +413,7 @@ class TermodeEngine {
         'discoveredPlugins': plugins.plugins.length,
         'mountedPluginCommands': plugins.mountedCommands,
       },
+      'hardening': hardeningAudit.toJson(),
       'stack': {
         'detected': stackDoc.detectedStackName ?? 'none',
         'hasPackageJson': stackDoc.hasPackageJson,

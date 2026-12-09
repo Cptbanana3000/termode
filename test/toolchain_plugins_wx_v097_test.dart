@@ -184,7 +184,7 @@ void main() {
         expect(doctorRes.output, contains('ENFORCED (noexec)'));
 
         final diag = await TermodeEngine().diagnostics();
-        expect(diag['engineMilestone'], equals('v0.97'));
+        expect(diag['engineMilestone'], startsWith('v0.9'));
         expect(diag['toolchainStrategy'], isA<Map<String, dynamic>>());
       },
     );

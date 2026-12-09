@@ -106,6 +106,7 @@ void main() {
           equals('v0.95'),
           equals('v0.96'),
           equals('v0.97'),
+          equals('v0.98'),
         ]),
       );
       expect(diag['engine'], contains('Termode'));
