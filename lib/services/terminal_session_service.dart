@@ -12,6 +12,7 @@ import 'virtual_filesystem.dart';
 import 'persistence_service.dart';
 import 'settings_service.dart';
 import 'ansi_parser.dart';
+import 'background_execution_service.dart';
 import 'file_explorer_service.dart';
 import 'preview_service.dart';
 import 'runtime_binary_package_service.dart';
@@ -114,6 +115,16 @@ class TerminalSessionService extends ChangeNotifier {
           final args = call.arguments as Map;
           final sessionId = args['sessionId'] as String;
           _handleRealPtyExit(sessionId);
+          break;
+        case 'backgroundServiceStateChanged':
+          if (call.arguments is Map) {
+            BackgroundExecutionService().applyPlatformStatusUpdate(
+              call.arguments as Map,
+            );
+          }
+          break;
+        case 'backgroundServiceExitRequested':
+          unawaited(stopAllPtys());
           break;
       }
     });
@@ -722,6 +733,7 @@ class TerminalSessionService extends ChangeNotifier {
     }
     notifyListeners();
     await saveState();
+    unawaited(BackgroundExecutionService().stopForegroundService());
   }
 
   String tabsOutput() {

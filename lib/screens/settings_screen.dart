@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/background_execution_service.dart';
 import '../services/settings_service.dart';
 import '../services/terminal_session_service.dart';
 
@@ -507,6 +508,116 @@ class SettingsScreen extends StatelessWidget {
                 activeThumbColor: settings.primaryColor,
                 onChanged: (value) {
                   settings.setKeepScreenOn(value);
+                  BackgroundExecutionService().setKeepScreenOn(value);
+                },
+              ),
+
+              const SizedBox(height: 30),
+              const Text(
+                'Background & Power',
+                style: TextStyle(
+                  color: Color(0xFF5AF78E),
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const Divider(color: Color(0xFF2D2D2D), height: 30),
+              SwitchListTile(
+                title: const Text(
+                  'Foreground Service',
+                  style: TextStyle(color: Colors.white),
+                ),
+                subtitle: const Text(
+                  'Keep active shells and dev servers alive in background with status notification',
+                  style: TextStyle(color: Colors.white60),
+                ),
+                value: settings.backgroundForegroundEnabled,
+                activeThumbColor: settings.primaryColor,
+                onChanged: (value) async {
+                  settings.setBackgroundForegroundEnabled(value);
+                  await BackgroundExecutionService().setAutoForegroundService(
+                    value,
+                  );
+                },
+              ),
+              ListenableBuilder(
+                listenable: BackgroundExecutionService(),
+                builder: (context, _) {
+                  final bg = BackgroundExecutionService().status;
+                  return Column(
+                    children: [
+                      SwitchListTile(
+                        title: const Text(
+                          'CPU & Wi-Fi WakeLock',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        subtitle: Text(
+                          bg.wakeLockHeld
+                              ? 'Held (PARTIAL_WAKE_LOCK active while backgrounded)'
+                              : 'Hold partial wake lock during builds or SSH sessions',
+                          style: const TextStyle(color: Colors.white60),
+                        ),
+                        value: bg.wakeLockHeld,
+                        activeThumbColor: settings.primaryColor,
+                        onChanged: (value) async {
+                          if (value) {
+                            await BackgroundExecutionService().acquireWakeLock();
+                          } else {
+                            await BackgroundExecutionService().releaseWakeLock();
+                          }
+                        },
+                      ),
+                      ListTile(
+                        title: const Text(
+                          'Battery Optimization',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        subtitle: Text(
+                          bg.ignoringBatteryOptimizations
+                              ? 'Unrestricted (background sleep disabled)'
+                              : 'Optimized by system (tap to disable battery restrictions)',
+                          style: const TextStyle(color: Colors.white60),
+                        ),
+                        trailing: Icon(
+                          bg.ignoringBatteryOptimizations
+                              ? Icons.verified_user
+                              : Icons.battery_saver,
+                          color: bg.ignoringBatteryOptimizations
+                              ? settings.primaryColor
+                              : Colors.amber,
+                        ),
+                        onTap: () {
+                          BackgroundExecutionService()
+                              .openBatteryOptimizationSettings();
+                        },
+                      ),
+                      ListTile(
+                        title: const Text(
+                          'Background Notifications',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        subtitle: Text(
+                          bg.notificationsGranted
+                              ? 'Granted (${bg.notificationSummary})'
+                              : 'Permission needed to show status & WakeLock controls',
+                          style: const TextStyle(color: Colors.white60),
+                        ),
+                        trailing: Icon(
+                          bg.notificationsGranted
+                              ? Icons.notifications_active
+                              : Icons.notifications_off,
+                          color: bg.notificationsGranted
+                              ? settings.primaryColor
+                              : Colors.amber,
+                        ),
+                        onTap: () {
+                          BackgroundExecutionService()
+                              .requestNotificationPermission();
+                        },
+                      ),
+                    ],
+                  );
                 },
               ),
 

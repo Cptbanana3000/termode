@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)**.
-Added authentic upstream Termux `arm64-v8a` `nano` 9.3, `vim` 9.2, and `tmux` 3.8 payloads in W^X-compliant `jniLibs`, bundled shared dependencies and runtime configs (`editor-mux.tar.gz`), automatic `$TERMODE_USR/etc/nanorc` and `VIM`/`VIMRUNTIME`/`TMUX_TMPDIR` sandbox isolation, bash wrapper functions, and `RuntimeBinaryPackageService` / Calypso bridge diagnostics.
-The next milestone is **v0.95 Background Execution & Android Foreground Service**.
+Current milestone: **v0.95 Background Execution & Android Foreground Service**.
+Added `TermodeForegroundService` (`specialUse` foreground service keeping active PTYs and local dev servers alive when backgrounded), persistent status notification with live session/server counts and `Acquire/Release WakeLock` + `Exit` actions, real `PowerManager.PARTIAL_WAKE_LOCK` + `WifiManager.WifiLock`, `FLAG_KEEP_SCREEN_ON` integration, `POST_NOTIFICATIONS` and Battery Optimization settings hooks, `wakelock` / `bg-status` CLI commands, and Settings UI controls.
+The next milestone is **v0.96 Advanced Git Workflows & Conflict Resolution UI**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -103,9 +103,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.91 Native `bash` + Core CLI Bundle (`arm64-v8a` `jniLibs`: `bash`, `curl`, `jq`, `ripgrep`, `sqlite3`)
 - v0.92 OpenSSH & Git over SSH (`git@` Remotes)
 - v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)
-- v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`) (current)
-- v0.95 Background Execution & Android Foreground Service (next)
-- v0.96 Advanced Git Workflows & Conflict Resolution UI
+- v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)
+- v0.95 Background Execution & Android Foreground Service (current)
+- v0.96 Advanced Git Workflows & Conflict Resolution UI (next)
 - v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)
 - v0.98 Security, Storage & Performance Hardening
 - v0.99 Standalone `v1.0` Release Candidate & Hardware QA

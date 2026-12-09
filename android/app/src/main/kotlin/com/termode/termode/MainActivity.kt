@@ -1,12 +1,21 @@
 package com.termode.termode
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.core.app.ActivityCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -44,6 +53,68 @@ class MainActivity: FlutterActivity() {
 
     private var pendingStorageResult: MethodChannel.Result? = null
     private val FOLDER_PICKER_REQUEST_CODE = 4222
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private val NOTIFICATION_PERMISSION_REQUEST_CODE = 4223
+
+    @Volatile
+    private var autoForegroundServiceEnabled: Boolean = true
+
+    @Volatile
+    private var keepScreenOnEnabled: Boolean = false
+
+    @Volatile
+    private var isDestroyingActivity: Boolean = false
+
+    private var fgsReceiverRegistered: Boolean = false
+
+    private val fgsBroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == TermodeForegroundService.ACTION_EXIT_REQUESTED) {
+                stopAllRuntimeProcessesForExit()
+                Handler(Looper.getMainLooper()).post {
+                    channel?.invokeMethod("backgroundServiceStateChanged", buildBackgroundStatusMap())
+                    channel?.invokeMethod("backgroundServiceExitRequested", null)
+                }
+            } else if (action == TermodeForegroundService.ACTION_STATE_CHANGED) {
+                Handler(Looper.getMainLooper()).post {
+                    channel?.invokeMethod("backgroundServiceStateChanged", buildBackgroundStatusMap())
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val filter = IntentFilter().apply {
+            addAction(TermodeForegroundService.ACTION_STATE_CHANGED)
+            addAction(TermodeForegroundService.ACTION_EXIT_REQUESTED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(fgsBroadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(fgsBroadcastReceiver, filter)
+        }
+        fgsReceiverRegistered = true
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            val res = pendingNotificationPermissionResult
+            pendingNotificationPermissionResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            res?.success(granted)
+            Handler(Looper.getMainLooper()).post {
+                channel?.invokeMethod("backgroundServiceStateChanged", buildBackgroundStatusMap())
+            }
+        }
+    }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -76,6 +147,15 @@ class MainActivity: FlutterActivity() {
     }
 
     override fun onDestroy() {
+        isDestroyingActivity = true
+        if (fgsReceiverRegistered) {
+            try {
+                unregisterReceiver(fgsBroadcastReceiver)
+            } catch (_: Exception) {
+            }
+            fgsReceiverRegistered = false
+        }
+        TermodeForegroundService.stop(this)
         realPtyExitFlags.clear()
         for (masterFd in realPtyMasterFds.values) {
             try {
@@ -757,6 +837,7 @@ class MainActivity: FlutterActivity() {
                                     backgroundServers[srvId] = entry
                                     activeProcesses[srvId] = process
                                     exitCode = 0
+                                    syncForegroundServiceNotification()
                                 }
                             }
 
@@ -926,6 +1007,7 @@ class MainActivity: FlutterActivity() {
                                     backgroundServers[srvId] = entry
                                     activeProcesses[srvId] = process
                                     exitCode = 0
+                                    syncForegroundServiceNotification()
                                 } else {
                                     process.destroyForcibly()
                                     throw java.util.concurrent.TimeoutException("Python command timed out after ${timeoutMs}ms")
@@ -1027,6 +1109,7 @@ class MainActivity: FlutterActivity() {
                                 activeProcesses.remove(entry.id)
                                 stoppedCount++
                             }
+                            syncForegroundServiceNotification()
                             Handler(Looper.getMainLooper()).post {
                                 result.success(
                                     mapOf(
@@ -1851,6 +1934,7 @@ class MainActivity: FlutterActivity() {
                             }
                         }
 
+                        syncForegroundServiceNotification()
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("PTY_START_FAILED", e.message, null)
@@ -2379,6 +2463,7 @@ class MainActivity: FlutterActivity() {
                             }
                         }
 
+                        syncForegroundServiceNotification()
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("PTY_START_FAILED", e.message, null)
@@ -2564,6 +2649,143 @@ class MainActivity: FlutterActivity() {
                         }
                     }
                 }
+                "startBackgroundService" -> {
+                    val holdWakeLock = call.argument<Boolean>("holdWakeLock")
+                    val ptyCount = call.argument<Int>("ptyCount") ?: realPtyMasterFds.size
+                    val serverCount = call.argument<Int>("serverCount") ?: activeBackgroundServerCount()
+                    TermodeForegroundService.startOrUpdate(
+                        this,
+                        ptyCount = ptyCount,
+                        serverCount = serverCount,
+                        holdWakeLock = holdWakeLock
+                    )
+                    result.success(
+                        buildBackgroundStatusMap(
+                            ptyCountOverride = ptyCount,
+                            serverCountOverride = serverCount,
+                            runningOverride = true
+                        )
+                    )
+                }
+                "stopBackgroundService" -> {
+                    TermodeForegroundService.stop(this)
+                    result.success(buildBackgroundStatusMap(runningOverride = false, wakeLockOverride = false))
+                }
+                "updateBackgroundServiceStatus" -> {
+                    val ptyCount = call.argument<Int>("ptyCount") ?: realPtyMasterFds.size
+                    val serverCount = call.argument<Int>("serverCount") ?: activeBackgroundServerCount()
+                    val autoStop = call.argument<Boolean>("autoStop") ?: false
+                    if (autoStop && ptyCount == 0 && serverCount == 0 && !TermodeForegroundService.isWakeLockHeld) {
+                        TermodeForegroundService.stop(this)
+                        result.success(
+                            buildBackgroundStatusMap(
+                                ptyCountOverride = 0,
+                                serverCountOverride = 0,
+                                runningOverride = false
+                            )
+                        )
+                    } else if (TermodeForegroundService.isServiceRunning || autoForegroundServiceEnabled) {
+                        if (ptyCount > 0 || serverCount > 0 || TermodeForegroundService.isServiceRunning) {
+                            TermodeForegroundService.startOrUpdate(
+                                this,
+                                ptyCount = ptyCount,
+                                serverCount = serverCount
+                            )
+                            result.success(
+                                buildBackgroundStatusMap(
+                                    ptyCountOverride = ptyCount,
+                                    serverCountOverride = serverCount,
+                                    runningOverride = true
+                                )
+                            )
+                        } else {
+                            result.success(
+                                buildBackgroundStatusMap(
+                                    ptyCountOverride = 0,
+                                    serverCountOverride = 0
+                                )
+                            )
+                        }
+                    } else {
+                        result.success(buildBackgroundStatusMap())
+                    }
+                }
+                "acquireWakeLock" -> {
+                    val ptyCount = call.argument<Int>("ptyCount") ?: realPtyMasterFds.size
+                    val serverCount = call.argument<Int>("serverCount") ?: activeBackgroundServerCount()
+                    TermodeForegroundService.acquireWakeLock(this, ptyCount, serverCount)
+                    result.success(
+                        buildBackgroundStatusMap(
+                            ptyCountOverride = ptyCount,
+                            serverCountOverride = serverCount,
+                            runningOverride = true,
+                            wakeLockOverride = true
+                        )
+                    )
+                }
+                "releaseWakeLock" -> {
+                    TermodeForegroundService.releaseWakeLock(this)
+                    result.success(buildBackgroundStatusMap(wakeLockOverride = false))
+                }
+                "backgroundServiceStatus" -> {
+                    result.success(buildBackgroundStatusMap())
+                }
+                "setKeepScreenOn" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    keepScreenOnEnabled = enabled
+                    Handler(Looper.getMainLooper()).post {
+                        if (enabled) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(enabled)
+                }
+                "setAutoForegroundService" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    autoForegroundServiceEnabled = enabled
+                    if (!enabled && TermodeForegroundService.isServiceRunning && !TermodeForegroundService.isWakeLockHeld) {
+                        TermodeForegroundService.stop(this)
+                    } else if (enabled) {
+                        syncForegroundServiceNotification()
+                    }
+                    result.success(buildBackgroundStatusMap())
+                }
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        TermodeForegroundService.isNotificationPermissionGranted(this)
+                    ) {
+                        result.success(true)
+                    } else {
+                        pendingNotificationPermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            NOTIFICATION_PERMISSION_REQUEST_CODE
+                        )
+                    }
+                }
+                "openBatteryOptimizationSettings" -> {
+                    try {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        try {
+                            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:$packageName")
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            startActivity(fallback)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -2596,7 +2818,76 @@ class MainActivity: FlutterActivity() {
                 channel?.invokeMethod("realPtyExit", mapOf("sessionId" to sessionId))
             }
         }
+        syncForegroundServiceNotification()
         return true
+    }
+
+    private fun activeBackgroundServerCount(): Int {
+        var count = 0
+        for (entry in backgroundServers.values) {
+            val alive = try {
+                entry.process.isAlive
+            } catch (_: Exception) {
+                false
+            }
+            if (alive) count++
+        }
+        return count
+    }
+
+    private fun buildBackgroundStatusMap(
+        ptyCountOverride: Int? = null,
+        serverCountOverride: Int? = null,
+        runningOverride: Boolean? = null,
+        wakeLockOverride: Boolean? = null
+    ): Map<String, Any?> {
+        val ptyCount = ptyCountOverride ?: realPtyMasterFds.size
+        val serverCount = serverCountOverride ?: activeBackgroundServerCount()
+        val running = runningOverride ?: TermodeForegroundService.isServiceRunning
+        val wakeHeld = wakeLockOverride ?: TermodeForegroundService.isWakeLockHeld
+        return mapOf(
+            "supported" to true,
+            "serviceRunning" to running,
+            "wakeLockHeld" to wakeHeld,
+            "activePtyCount" to ptyCount,
+            "activeServerCount" to serverCount,
+            "notificationsGranted" to TermodeForegroundService.isNotificationPermissionGranted(this),
+            "ignoringBatteryOptimizations" to TermodeForegroundService.isIgnoringBatteryOptimizations(this),
+            "keepScreenOn" to keepScreenOnEnabled,
+            "autoForegroundService" to autoForegroundServiceEnabled,
+            "notificationSummary" to TermodeForegroundService.formatContentText(ptyCount, serverCount, wakeHeld)
+        )
+    }
+
+    private fun syncForegroundServiceNotification() {
+        if (isDestroyingActivity || !autoForegroundServiceEnabled) return
+        val ptyCount = realPtyMasterFds.size
+        val serverCount = activeBackgroundServerCount()
+        if (ptyCount > 0 || serverCount > 0) {
+            TermodeForegroundService.startOrUpdate(
+                this,
+                ptyCount = ptyCount,
+                serverCount = serverCount
+            )
+        } else if (TermodeForegroundService.isServiceRunning && !TermodeForegroundService.isWakeLockHeld) {
+            TermodeForegroundService.stop(this)
+        }
+    }
+
+    private fun stopAllRuntimeProcessesForExit() {
+        val sessionIds = realPtyMasterFds.keys.toList()
+        for (sid in sessionIds) {
+            cleanupRealPtySession(sid, notifyExit = true)
+        }
+        for (entry in backgroundServers.values) {
+            try {
+                entry.process.destroy()
+                entry.process.destroyForcibly()
+            } catch (_: Exception) {
+            }
+            activeProcesses.remove(entry.id)
+        }
+        backgroundServers.clear()
     }
 
     private fun supportsDelete(childUri: Uri): Boolean {

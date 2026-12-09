@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter/services.dart';
+import 'background_execution_service.dart';
 import 'command_catalog.dart';
 import 'virtual_filesystem.dart';
 import 'native_command_service.dart';
@@ -2932,6 +2933,8 @@ class CommandService {
         '  keyboard-help, keyboard-test, ansi-test, scroll-test, copy-session\n'
         'Settings / theme:\n'
         '  settings-summary, settings-doctor, theme-test, settings-reset-safe\n'
+        'Background / power:\n'
+        '  wakelock [on|off|status|fgs-on|fgs-off|battery|notifications], bg-status\n'
         'Preview / localhost:\n'
         '  preview, preview-url, preview-check, localhost-doctor\n'
         'Git:\n'
@@ -3158,6 +3161,62 @@ class CommandService {
         'Git: ${gitSmoke ? 'local-only verified' : (gitInstalled ? 'installed; smoke pending' : 'available; not installed')}\n'
         'Toolchains: planned (not installed)\n'
         'Beta: $beta';
+  }
+
+  Future<CommandResult> _handleBackgroundCommand(List<String> args) async {
+    final bg = BackgroundExecutionService();
+    final sub = args.isEmpty ? 'status' : args.first.toLowerCase();
+    switch (sub) {
+      case 'on':
+      case 'acquire':
+        final status = await bg.acquireWakeLock();
+        return CommandResult(
+          output: 'WakeLock acquired: ${status.wakeLockHeld ? "HELD" : "PENDING"} '
+              '(foreground service ${status.serviceRunning ? "ACTIVE" : "IDLE"})',
+        );
+      case 'off':
+      case 'release':
+        final status = await bg.releaseWakeLock();
+        return CommandResult(
+          output: 'WakeLock released: ${status.wakeLockHeld ? "STILL HELD" : "RELEASED"}',
+        );
+      case 'fgs-on':
+      case 'start':
+        SettingsService().setBackgroundForegroundEnabled(true);
+        await bg.setAutoForegroundService(true);
+        final status = await bg.startForegroundService();
+        return CommandResult(
+          output: 'Foreground service: ${status.serviceRunning ? "ACTIVE" : "STARTING"}',
+        );
+      case 'fgs-off':
+      case 'stop':
+        SettingsService().setBackgroundForegroundEnabled(false);
+        await bg.setAutoForegroundService(false);
+        final status = await bg.stopForegroundService();
+        return CommandResult(
+          output: 'Foreground service: ${status.serviceRunning ? "ACTIVE" : "STOPPED"}',
+        );
+      case 'battery':
+        final opened = await bg.openBatteryOptimizationSettings();
+        return CommandResult(
+          output: opened
+              ? 'Opened Android Battery Optimization settings.'
+              : 'Battery Optimization settings unavailable on this platform.',
+        );
+      case 'notifications':
+      case 'notify':
+        final granted = await bg.requestNotificationPermission();
+        return CommandResult(
+          output: 'Notification permission: ${granted ? "GRANTED" : "DENIED"}',
+        );
+      case 'help':
+        return CommandResult(
+          output: 'Usage: wakelock [status|on|off|fgs-on|fgs-off|battery|notifications]',
+        );
+      case 'status':
+      default:
+        return CommandResult(output: await bg.formatStatusReport());
+    }
   }
 
   String _versionOutput() {
@@ -5152,6 +5211,11 @@ class CommandService {
 
       case 'theme-test':
         return CommandResult(output: _themeTestOutput());
+
+      case 'wakelock':
+      case 'bg-status':
+      case 'foreground-status':
+        return _handleBackgroundCommand(args);
 
       case 'status':
         return CommandResult(output: await _statusOutput());

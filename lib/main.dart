@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'screens/terminal_screen.dart';
+import 'services/background_execution_service.dart';
 import 'services/terminal_session_service.dart';
 import 'services/settings_service.dart';
 import 'services/package_manager_service.dart';
@@ -11,6 +12,13 @@ void main() async {
   
   // Asynchronously load the persisted terminal sessions, folders, and settings
   await TerminalSessionService().loadPersistedState();
+
+  // Apply persisted foreground-service and screen-awake preferences on Android
+  final settings = SettingsService();
+  await BackgroundExecutionService().setAutoForegroundService(
+    settings.backgroundForegroundEnabled,
+  );
+  await BackgroundExecutionService().setKeepScreenOn(settings.keepScreenOn);
 
   // Bootstrap the runtime folders inside the sandbox
   await RuntimeBootstrapService().init();

@@ -53,6 +53,9 @@ class SettingsService extends ChangeNotifier {
   bool _keepScreenOn = false;
   bool get keepScreenOn => _keepScreenOn;
 
+  bool _backgroundForegroundEnabled = true;
+  bool get backgroundForegroundEnabled => _backgroundForegroundEnabled;
+
   void setFontSize(double size) {
     _fontSize = size;
     notifyListeners();
@@ -137,6 +140,11 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setBackgroundForegroundEnabled(bool value) {
+    _backgroundForegroundEnabled = value;
+    notifyListeners();
+  }
+
   /// Resets visual and terminal-rendering settings to their defaults.
   ///
   /// This is the data-safe reset used by `settings-reset-safe`. It deliberately
@@ -181,6 +189,7 @@ class SettingsService extends ChangeNotifier {
       'pasteWarningThreshold': _pasteWarningThreshold,
       'pasteHardLimit': _pasteHardLimit,
       'keepScreenOn': _keepScreenOn,
+      'backgroundForegroundEnabled': _backgroundForegroundEnabled,
     };
   }
 
@@ -202,6 +211,7 @@ class SettingsService extends ChangeNotifier {
       _pasteWarningThreshold = 1000;
       _pasteHardLimit = 10000;
       _keepScreenOn = false;
+      _backgroundForegroundEnabled = true;
       notifyListeners();
       return;
     }
@@ -231,6 +241,8 @@ class SettingsService extends ChangeNotifier {
         .clamp(1, _pasteHardLimit)
         .toInt();
     _keepScreenOn = json['keepScreenOn'] as bool? ?? false;
+    _backgroundForegroundEnabled =
+        json['backgroundForegroundEnabled'] as bool? ?? true;
     notifyListeners();
   }
 

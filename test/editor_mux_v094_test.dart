@@ -175,7 +175,7 @@ void main() {
         expect(gradle, contains('libtermode_tmux_exec.so'));
 
         final pubspec = File('pubspec.yaml').readAsStringSync();
-        expect(pubspec, contains('0.94.0+94'));
+        expect(pubspec, contains('editor-mux/arm64-v8a/manifest.json'));
         expect(pubspec, contains('editor-mux.tar.gz'));
       },
     );

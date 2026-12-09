@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/painting.dart';
 
 import 'models/terminal_session.dart';
+import 'services/background_execution_service.dart';
 import 'services/command_service.dart';
 import 'services/dev_server_service.dart';
 import 'services/dev_stack_service.dart';
@@ -366,10 +367,11 @@ class TermodeEngine {
     final stackDoc = await stacks.doctor(workingDirectory: cwd);
     final npmDoc = await npm.doctor(workingDirectory: cwd);
     final activeServers = await devServers.listServers();
+    final bgStatus = await BackgroundExecutionService().refreshStatus();
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.94',
+      'engineMilestone': 'v0.95',
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
@@ -395,6 +397,7 @@ class TermodeEngine {
       'servers': {
         'activeDevServers': activeServers.length,
       },
+      'background': bgStatus.toJson(),
       'stack': {
         'detected': stackDoc.detectedStackName ?? 'none',
         'hasPackageJson': stackDoc.hasPackageJson,
