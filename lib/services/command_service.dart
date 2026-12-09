@@ -33,6 +33,7 @@ import 'git_build_service.dart';
 import 'git_remote_transport_service.dart';
 import 'git_credential_service.dart';
 import 'git_ssh_service.dart';
+import 'termode_git_service.dart';
 import 'npm_package_service.dart';
 import 'dev_stack_service.dart';
 import 'dev_server_service.dart';
@@ -2938,7 +2939,7 @@ class CommandService {
         'Preview / localhost:\n'
         '  preview, preview-url, preview-check, localhost-doctor\n'
         'Git:\n'
-        '  git, git-status, git-info, git-doctor, git-version, git-perl-status, git-deps-plan\n'
+        '  git, git-status, git-conflicts, git-workflow-status, git-stash-list, git-info, git-doctor, git-version, git-perl-status, git-deps-plan\n'
         'QA / beta:\n'
         '  status, doctor, qa-status, qa-run, beta-status, beta-candidate status, rc-status, feedback, onboarding-doctor\n\n'
         'Use commands --all for the full catalog.';
@@ -3161,6 +3162,82 @@ class CommandService {
         'Git: ${gitSmoke ? 'local-only verified' : (gitInstalled ? 'installed; smoke pending' : 'available; not installed')}\n'
         'Toolchains: planned (not installed)\n'
         'Beta: $beta';
+  }
+
+  Future<CommandResult> _gitConflictsOutput() async {
+    final git = TermodeGitService();
+    final status = await git.getStatus();
+    if (!status.isRepo) {
+      return CommandResult(
+        output: 'Not inside a Git repository.',
+        isError: true,
+      );
+    }
+    final conflicts = status.conflictedFiles;
+    if (conflicts.isEmpty) {
+      return CommandResult(
+        output: 'No merge conflicts in ${status.workTreePath} (${status.operationLabel}).',
+      );
+    }
+    final sb = StringBuffer(
+      '=== Git Conflicts (${status.operationLabel}) ===\n'
+      'Repo: ${status.workTreePath}\n',
+    );
+    for (final file in conflicts) {
+      final parsed = await git.getConflictFile(
+        file.relativePath,
+        workingDirectory: status.workTreePath,
+      );
+      sb.writeln(
+        '- ${file.relativePath} [${file.indexStatus}${file.workTreeStatus}] '
+        '(${parsed.hunks.length} hunk(s))',
+      );
+    }
+    return CommandResult(output: sb.toString().trimRight());
+  }
+
+  Future<CommandResult> _gitWorkflowStatusOutput() async {
+    final git = TermodeGitService();
+    final status = await git.getStatus();
+    if (!status.isRepo) {
+      return CommandResult(
+        output: 'Not inside a Git repository.',
+        isError: true,
+      );
+    }
+    final stashes = await git.listStashes(workingDirectory: status.workTreePath);
+    return CommandResult(
+      output: '=== Git Workflow Status ===\n'
+          'Repo: ${status.workTreePath}\n'
+          'Branch: ${status.branchName ?? "HEAD"}\n'
+          'Upstream: ${status.upstream ?? "(none)"}\n'
+          'Ahead/Behind: +${status.ahead} / -${status.behind}\n'
+          'Operation: ${status.operationLabel}\n'
+          'Conflicts: ${status.conflictedFiles.length}\n'
+          'Staged: ${status.stagedFiles.length}\n'
+          'Unstaged: ${status.unstagedFiles.length}\n'
+          'Stashes: ${stashes.length}',
+    );
+  }
+
+  Future<CommandResult> _gitStashListOutput() async {
+    final git = TermodeGitService();
+    final status = await git.getStatus();
+    if (!status.isRepo) {
+      return CommandResult(
+        output: 'Not inside a Git repository.',
+        isError: true,
+      );
+    }
+    final stashes = await git.listStashes(workingDirectory: status.workTreePath);
+    if (stashes.isEmpty) {
+      return CommandResult(output: 'No stash entries in ${status.workTreePath}.');
+    }
+    final sb = StringBuffer('=== Git Stashes ===\n');
+    for (final s in stashes) {
+      sb.writeln('${s.ref} (${s.branch}): ${s.message}');
+    }
+    return CommandResult(output: sb.toString().trimRight());
   }
 
   Future<CommandResult> _handleBackgroundCommand(List<String> args) async {
@@ -4697,6 +4774,15 @@ class CommandService {
 
       case 'git-status':
         return CommandResult(output: await _gitStatusOutput());
+
+      case 'git-conflicts':
+        return _gitConflictsOutput();
+
+      case 'git-workflow-status':
+        return _gitWorkflowStatusOutput();
+
+      case 'git-stash-list':
+        return _gitStashListOutput();
 
       case 'git-info':
         return CommandResult(output: await _gitInfoOutput());

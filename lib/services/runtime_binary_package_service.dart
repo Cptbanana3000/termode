@@ -426,6 +426,16 @@ class RuntimeBinaryPackageService {
     }
     final pkg = await installedGitMetadata();
     if (pkg == null || pkg['execution_verified'] != true) {
+      if (Platform.isAndroid) {
+        return _executeGitBacking(
+          'libtermode_git_exec.so',
+          arguments,
+          workingDirectory: workingDirectory,
+          stdin: stdin,
+          stdinBytes: stdinBytes,
+          binaryOutput: binaryOutput,
+        );
+      }
       return NativeCommandResult(
         stdout: '',
         stderr: 'Git is not installed with a verified executable mapping.',

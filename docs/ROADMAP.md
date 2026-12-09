@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v0.95 Background Execution & Android Foreground Service**.
-Added `TermodeForegroundService` (`specialUse` foreground service keeping active PTYs and local dev servers alive when backgrounded), persistent status notification with live session/server counts and `Acquire/Release WakeLock` + `Exit` actions, real `PowerManager.PARTIAL_WAKE_LOCK` + `WifiManager.WifiLock`, `FLAG_KEEP_SCREEN_ON` integration, `POST_NOTIFICATIONS` and Battery Optimization settings hooks, `wakelock` / `bg-status` CLI commands, and Settings UI controls.
-The next milestone is **v0.96 Advanced Git Workflows & Conflict Resolution UI**.
+Current milestone: **v0.96 Advanced Git Workflows & Conflict Resolution UI**.
+Added interactive Git Workflow & Conflict Resolution modal ([git_workflow_sheet.dart](lib/widgets/git_workflow_sheet.dart)), multi-hunk 3-way conflict parser & resolver (`parseConflictMarkers`, `resolveConflictHunks`, `resolveConflictFile`, `resolveConflictWholeFile`), active merge/rebase/cherry-pick/revert state detection and continue/skip/abort controls, inline diff viewer, stash stack management, commit log patch/cherry-pick/revert actions, and expanded Android `libtermode_git_exec.so` allowlist (`rebase`, `cherry-pick`, `revert`, `merge-base`, `reflog`, `blame`).
+The next milestone is **v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -104,9 +104,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.92 OpenSSH & Git over SSH (`git@` Remotes)
 - v0.93 Split Panes & Full TUI Protocol (bracketed paste, SGR mouse reporting)
 - v0.94 Native Editor & Multiplexer (`nano` / `vim` / `tmux`)
-- v0.95 Background Execution & Android Foreground Service (current)
-- v0.96 Advanced Git Workflows & Conflict Resolution UI (next)
-- v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)
+- v0.95 Background Execution & Android Foreground Service
+- v0.96 Advanced Git Workflows & Conflict Resolution UI (current)
+- v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation) (next)
 - v0.98 Security, Storage & Performance Hardening
 - v0.99 Standalone `v1.0` Release Candidate & Hardware QA
 - Post-v1.0: Calypso IDE Integration (Phase 2) & Community Package Repository

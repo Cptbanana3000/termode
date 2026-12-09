@@ -519,6 +519,8 @@ class MainActivity: FlutterActivity() {
                         "init", "status", "add", "commit", "log", "diff",
                         "branch", "checkout", "switch", "config", "reset",
                         "show", "rm", "mv", "restore", "clean", "tag", "merge", "stash",
+                        "rebase", "cherry-pick", "revert", "merge-base", "reflog",
+                        "blame", "grep", "apply", "format-patch", "describe",
                         // Plumbing commands for git transport and low-level workflows
                         "index-pack", "pack-objects", "unpack-objects", "rev-parse",
                         "cat-file", "hash-object", "write-tree", "commit-tree", "read-tree",
