@@ -126,7 +126,7 @@ void main() {
       final result = await commandService.execute('rc-status');
 
       expect(result.output, contains('=== Release Candidate Status ==='));
-      expect(result.output, contains('Version: v0.64'));
+      expect(result.output, contains('Version: v0.99'));
       expect(result.output, contains('Beta candidate: yes'));
       expect(result.output, contains('Core systems: OK'));
       expect(result.output, contains('Known limitations: intentional'));
@@ -144,12 +144,12 @@ void main() {
       final version = await commandService.execute('version');
       final build = await commandService.execute('build-info');
 
-      expect(version.output, contains('Termode v0.64'));
-      expect(build.output, contains('Version: v0.64'));
+      expect(version.output, contains('Termode v0.99'));
+      expect(build.output, contains('Version: v0.99'));
       expect(
         build.output,
         contains(
-          'Artifact: Termode-v0.64-git-on-device-execution-fixes-debug.apk',
+          'Artifact: Termode-v0.99-v1.0.0-rc.1-release.apk',
         ),
       );
     });

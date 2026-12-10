@@ -18,9 +18,9 @@ void main() {
         (widget) =>
             (widget is Text &&
                 widget.data != null &&
-                widget.data!.contains('Termode v0.64')) ||
+                widget.data!.contains('Termode v0.99')) ||
             (widget is RichText &&
-                widget.text.toPlainText().contains('Termode v0.64')),
+                widget.text.toPlainText().contains('Termode v0.99')),
       ),
       findsOneWidget,
     );

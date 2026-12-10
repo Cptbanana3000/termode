@@ -11,6 +11,7 @@ import 'native_command_service.dart';
 import 'virtual_filesystem.dart';
 import 'persistence_service.dart';
 import 'settings_service.dart';
+import '../termode_version.dart';
 import 'ansi_parser.dart';
 import 'background_execution_service.dart';
 import 'file_explorer_service.dart';
@@ -168,7 +169,7 @@ class TerminalSessionService extends ChangeNotifier {
         ]);
       }
       lines.addAll([
-        TerminalLine(text: 'Termode v0.64', type: LineType.output),
+        TerminalLine(text: TermodeVersion.displayLabel, type: LineType.output),
         TerminalLine(
           text: 'Type "welcome" to get started.',
           type: LineType.output,

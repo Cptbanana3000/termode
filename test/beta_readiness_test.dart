@@ -262,7 +262,7 @@ void main() {
         final notes = await commandService.execute('release-notes');
         final changelog = await commandService.execute('changelog');
 
-        expect(version.output, contains('Termode v0.64'));
+        expect(version.output, contains('Termode v0.99'));
         expect(version.output, contains('Runtime: frozen'));
         expect(
           notes.output,
@@ -292,7 +292,7 @@ void main() {
         final result = await commandService.execute('bug-report');
 
         expect(result.output, contains('=== Termode Bug Report ==='));
-        expect(result.output, contains('Termode version: v0.64'));
+        expect(result.output, contains('Termode version: v0.99'));
         expect(result.output, contains('Android ABI: arm64-v8a'));
         expect(result.output, isNot(contains('PATH=')));
         expect(result.output, isNot(contains('TOKEN')));
@@ -332,7 +332,7 @@ void main() {
         final result = await commandService.execute('qa-report');
 
         expect(result.output, contains('=== QA Bug Bash Report ==='));
-        expect(result.output, contains('Termode v0.64'));
+        expect(result.output, contains('Termode v0.99'));
         expect(result.output, contains('Doctor summary:'));
         expect(result.output, contains('Suggested next tests:'));
         expect(result.output, isNot(contains('PATH=')));

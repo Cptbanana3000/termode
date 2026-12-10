@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'background_execution_service.dart';
 import 'command_catalog.dart';
 import 'hardening_service.dart';
+import 'release_qa_service.dart';
+import '../termode_version.dart';
 import 'virtual_filesystem.dart';
 import 'native_command_service.dart';
 import 'runtime_bootstrap_service.dart';
@@ -305,7 +307,7 @@ class CommandService {
     final prefixReady = await RuntimePrefixService().isInitialized();
     String label(String s) => s == 'UNHEALTHY' ? 'UNHEALTHY' : 'OK';
     return '=== Termode Beta Candidate ===\n'
-        'Version: v0.64\n'
+        'Version: ${TermodeVersion.milestone}\n'
         'Core shell: OK\n'
         'Packages: ${label(r.packages)}\n'
         'Workspaces: ${label(r.workspaces)}\n'
@@ -347,7 +349,7 @@ class CommandService {
   }
 
   String _betaCandidateNotesOutput() {
-    return '=== Termode v0.64 Beta Candidate ===\n'
+    return '=== Termode ${TermodeVersion.milestone} Beta Candidate ===\n'
         'Termode is a standalone Android terminal with a REAL PTY shell.\n\n'
         'Highlights:\n'
         '* REAL PTY shell with host command interception\n'
@@ -378,7 +380,7 @@ class CommandService {
 
   String _betaCandidateHelpOutput() {
     return '=== Termode Beta Candidate ===\n'
-        'Termode v0.64 is a terminal-foundation beta with verified local-only Git.\n\n'
+        'Termode ${TermodeVersion.milestone} includes ${TermodeVersion.shippedCapabilitiesSummary}.\n\n'
         'Subcommands:\n'
         '  beta-candidate status     - Show beta candidate readiness summary\n'
         '  beta-candidate checklist  - Show the beta candidate checklist\n'
@@ -453,7 +455,7 @@ class CommandService {
     ]);
     final coreLabel = coreSystems == 'HEALTHY' ? 'OK' : coreSystems;
     return '=== Release Candidate Status ===\n'
-        'Version: v0.64\n'
+        'Version: ${TermodeVersion.milestone}\n'
         'Beta candidate: yes\n'
         'Core systems: $coreLabel\n'
         'Known limitations: intentional\n'
@@ -3309,11 +3311,11 @@ class CommandService {
   }
 
   String _versionOutput() {
-    return 'Termode v0.64\n'
-        'Runtime: frozen\n'
-        'Shell: REAL PTY\n'
-        'Packages: script + runtime prototype\n'
-        'Git: real 2.44.0 arm64 package; local-only version/init/status verified';
+    return '${TermodeVersion.displayLabel}\n'
+        'Runtime: frozen (standalone full bundle active)\n'
+        'Shell: REAL PTY (bash 5.3.20 / fallback sh)\n'
+        'Packages: ${TermodeVersion.shippedCapabilitiesSummary}\n'
+        'Git: real 2.44.0 arm64 package; Smart-HTTP & SSH verified';
   }
 
   String _buildTypeName() {
@@ -3326,7 +3328,7 @@ class CommandService {
   String _buildInfoOutput() {
     return '=== Build Info ===\n'
         'App: Termode\n'
-        'Version: v0.64\n'
+        'Version: ${TermodeVersion.milestone}\n'
         'Build type: ${_buildTypeName()}\n'
         'Runtime: prototype installer active\n'
         'Runtime package installer: prototype ready\n'
@@ -3338,11 +3340,24 @@ class CommandService {
         'Shell: REAL PTY\n'
         'Packages: script + runtime prototype\n'
         'Beta candidate: terminal foundation beta\n'
-        'Artifact: Termode-v0.64-git-on-device-execution-fixes-debug.apk';
+        'Artifact: Termode-${TermodeVersion.milestone}-v${TermodeVersion.versionName}-release.apk';
   }
 
   String _releaseNotesOutput() {
     return '=== Termode Release Notes ===\n'
+        'v0.99 Standalone v1.0 Release Candidate & Hardware QA\n'
+        'v0.98 Security, Storage & Performance Hardening\n'
+        'v0.97 Extensible Native Package / Toolchain Strategy (W^X Plugins)\n'
+        'v0.96 Advanced Git Workflows & Conflict Resolution UI\n'
+        'v0.95 Background Execution & Android Foreground Service\n'
+        'v0.94 Native Editor & Multiplexer (nano / vim / tmux)\n'
+        'v0.93 Split Panes & Full TUI Protocol\n'
+        'v0.92 OpenSSH 10.6p2 & Git over SSH\n'
+        'v0.91 Native Bash + Core CLI Bundle (bash, curl, jq, rg, sqlite3)\n'
+        'v0.85 Live Package Registries (npm & PyPI)\n'
+        'v0.83 Remote Git Transports & Credentials\n'
+        'v0.76 CPython 3.14.6 + pip Runtime Engine\n'
+        'v0.70 Authentic Google V8 Node.js v24 + npm Runtime Engine\n'
         'v0.64 Git On-Device Execution Fixes\n'
         'v0.63 Git Artifact Packaging / Install QA\n'
         'v0.62 Git Bash Build Fixes\n'
@@ -3404,7 +3419,7 @@ class CommandService {
     );
     return GitCredentialService.redactSecrets(
       '=== Termode Bug Report ===\n'
-      'Termode version: v0.64\n'
+      'Termode version: ${TermodeVersion.milestone} (v${TermodeVersion.versionName})\n'
       'Android ABI: $abi\n'
       'Runtime status: $runtimeStatus\n'
       'Package doctor: $packageStatus\n'
@@ -5378,6 +5393,14 @@ class CommandService {
               'Freed space: ${StorageAuditReport.formatBytes(cleaned.freedBytes)}\n'
               'Remaining temp: ${StorageAuditReport.formatBytes(cleaned.afterAudit.tmpBytes)}\n'
               'Remaining package caches: ${StorageAuditReport.formatBytes(cleaned.afterAudit.packageCacheBytes)}',
+        );
+
+      case 'rc-gate':
+      case 'rc-qa':
+        final report = await ReleaseQaService().runReleaseGate();
+        return CommandResult(
+          output: report.formatReport(),
+          isError: report.failCount > 0,
         );
 
       case 'status':

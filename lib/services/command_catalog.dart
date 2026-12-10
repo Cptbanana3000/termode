@@ -152,6 +152,8 @@ const List<String> kTermodeCommands = [
   'hardening-doctor',
   'storage-audit',
   'cache-clean',
+  'rc-gate',
+  'rc-qa',
   'theme-test',
   'status',
   'version',

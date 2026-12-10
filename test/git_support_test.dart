@@ -219,31 +219,31 @@ void main() {
       expect(result.isError, isFalse);
     });
 
-    test('version surfaces mention v0.64', () async {
+    test('version surfaces mention v0.99', () async {
       final version = await commandService.execute('version');
       final notes = await commandService.execute('release-notes');
       final changelog = await commandService.execute('changelog');
       final bug = await commandService.execute('bug-report');
       final qa = await commandService.execute('qa-report');
 
-      expect(version.output, contains('Termode v0.64'));
+      expect(version.output, contains('Termode v0.99'));
       expect(notes.output, contains('v0.62 Git Bash Build Fixes'));
       expect(
         changelog.output,
         contains('v0.54 Git Build Prerequisite Resolution'),
       );
-      expect(bug.output, contains('Termode version: v0.64'));
-      expect(qa.output, contains('Termode v0.64'));
+      expect(bug.output, contains('Termode version: v0.99'));
+      expect(qa.output, contains('Termode v0.99'));
     });
 
-    test('build-info reports Git execution path and v0.64', () async {
+    test('build-info reports Git execution path and v0.99', () async {
       final result = await commandService.execute('build-info');
-      expect(result.output, contains('Version: v0.64'));
+      expect(result.output, contains('Version: v0.99'));
       expect(result.output, contains('Git source prep: Git 2.44.0 selected'));
       expect(
         result.output,
         contains(
-          'Artifact: Termode-v0.64-git-on-device-execution-fixes-debug.apk',
+          'Artifact: Termode-v0.99-v1.0.0-rc.1-release.apk',
         ),
       );
     });

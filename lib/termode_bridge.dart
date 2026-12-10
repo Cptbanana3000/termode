@@ -29,6 +29,8 @@ import 'services/termode_git_service.dart';
 import 'services/toolchain_plugin_service.dart';
 import 'services/hardening_service.dart';
 import 'services/package_registry_service.dart';
+import 'services/release_qa_service.dart';
+import 'termode_version.dart';
 
 export 'services/termode_git_service.dart';
 export 'services/package_registry_service.dart';
@@ -90,6 +92,9 @@ class TermodeEngine {
 
   /// Direct access to security, storage, and performance hardening diagnostics.
   HardeningService get hardening => HardeningService();
+
+  /// Direct access to the v1.0 Release Candidate QA verification gate.
+  ReleaseQaService get releaseQa => ReleaseQaService();
 
   /// Direct access to authentic Git remote operations and transports.
   GitRemoteTransportService get gitRemote => GitRemoteTransportService();
@@ -378,10 +383,13 @@ class TermodeEngine {
     final bgStatus = await BackgroundExecutionService().refreshStatus();
     final pluginEval = await plugins.evaluateWxEnvironment();
     final hardeningAudit = await hardening.runHardeningAudit();
+    final releaseQaReport = await releaseQa.runReleaseGate();
 
     return {
       'milestone': 'v0.68',
-      'engineMilestone': 'v0.98',
+      'engineMilestone': TermodeVersion.milestone,
+      'versionName': TermodeVersion.versionName,
+      'buildNumber': TermodeVersion.buildNumber,
       'engine': 'Termode In-Process Native Engine',
       'initialized': _initialized,
       'activeWorkingDirectory': cwd,
@@ -414,6 +422,7 @@ class TermodeEngine {
         'mountedPluginCommands': plugins.mountedCommands,
       },
       'hardening': hardeningAudit.toJson(),
+      'releaseQa': releaseQaReport.toJson(),
       'stack': {
         'detected': stackDoc.detectedStackName ?? 'none',
         'hasPackageJson': stackDoc.hasPackageJson,

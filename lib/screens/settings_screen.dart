@@ -2,12 +2,52 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/background_execution_service.dart';
 import '../services/hardening_service.dart';
+import '../services/release_qa_service.dart';
 import '../services/settings_service.dart';
+import '../termode_version.dart';
 import '../widgets/toolchain_plugins_sheet.dart';
 import '../services/terminal_session_service.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  void _showMonospaceReportDialog(
+    BuildContext context,
+    SettingsService settings, {
+    required String title,
+    required String report,
+  }) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF18181B),
+        title: Text(
+          title,
+          style: TextStyle(
+            color: settings.primaryColor,
+            fontFamily: 'monospace',
+            fontSize: 16,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            report,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontFamily: 'monospace',
+              fontSize: 12,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _showImportDialog(BuildContext context, SettingsService settings) {
     final controller = TextEditingController();
@@ -671,35 +711,11 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () async {
                   final report = await HardeningService().formatHardeningReport();
                   if (!context.mounted) return;
-                  showDialog<void>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: const Color(0xFF18181B),
-                      title: Text(
-                        'Hardening Audit',
-                        style: TextStyle(
-                          color: settings.primaryColor,
-                          fontFamily: 'monospace',
-                          fontSize: 16,
-                        ),
-                      ),
-                      content: SingleChildScrollView(
-                        child: Text(
-                          report,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: const Text('Close'),
-                        ),
-                      ],
-                    ),
+                  _showMonospaceReportDialog(
+                    context,
+                    settings,
+                    title: 'Hardening Audit',
+                    report: report,
                   );
                 },
               ),
@@ -830,13 +846,34 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               const Divider(color: Color(0xFF2D2D2D), height: 30),
+              ListTile(
+                title: const Text(
+                  'Release Candidate Gate',
+                  style: TextStyle(color: Colors.white),
+                ),
+                subtitle: const Text(
+                  'Run full v1.0 RC hardware, runtime, storage, and FGS verification',
+                  style: TextStyle(color: Colors.white60),
+                ),
+                trailing: Icon(Icons.verified_outlined, color: settings.primaryColor),
+                onTap: () async {
+                  final report = await ReleaseQaService().runReleaseGate();
+                  if (!context.mounted) return;
+                  _showMonospaceReportDialog(
+                    context,
+                    settings,
+                    title: 'Release Candidate Gate',
+                    report: report.formatReport(),
+                  );
+                },
+              ),
               const ListTile(
                 title: Text(
                   'App Version',
                   style: TextStyle(color: Colors.white),
                 ),
                 trailing: Text(
-                  'v0.64 (Git On-Device Execution Fixes)',
+                  TermodeVersion.aboutLabel,
                   style: TextStyle(color: Colors.white60),
                 ),
               ),
