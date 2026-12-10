@@ -1,0 +1,32 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:label="Termode Build Tools Plugin"
+        android:hasCode="false">
+
+        <activity
+            android:name="android.app.Activity"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="com.termode.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.termode.plugin.id"
+                android:value="buildtools" />
+            <meta-data
+                android:name="com.termode.plugin.name"
+                android:value="Termode C &amp; Make Build Tools" />
+            <meta-data
+                android:name="com.termode.plugin.version"
+                android:value="1.0.0" />
+            <meta-data
+                android:name="com.termode.plugin.commands"
+                android:value="make,tcc" />
+            <meta-data
+                android:name="com.termode.plugin.sysrootAsset"
+                android:value="buildtools-sysroot.tgz" />
+        </activity>
+    </application>
+</manifest>

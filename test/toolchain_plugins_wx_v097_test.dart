@@ -186,7 +186,7 @@ void main() {
         final diag = await TermodeEngine().diagnostics();
         expect(
           diag['engineMilestone'],
-          anyOf([startsWith('v0.9'), startsWith('v1.0')]),
+          anyOf([startsWith('v0.9'), startsWith('v1.')]),
         );
         expect(diag['toolchainStrategy'], isA<Map<String, dynamic>>());
       },

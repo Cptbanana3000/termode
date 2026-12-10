@@ -1,8 +1,8 @@
 # Roadmap
 
-Current milestone: **v1.0.0 Public Standalone Release**.
-Graduated from `v0.99` (`v1.0.0-rc.1`) to `1.0.0+100`: added optional release keystore/Play App Bundle signing via `android/key.properties` / `TERMODE_KEYSTORE_*`, unified `REAL PTY` command interception and `termode <subcommand>` dispatcher (`bash` + built-in diagnostics parity), updated documentation to `v1.0.0`, and verified fresh-install release APK/AAB builds on hardware.
-The next milestone is **Post-v1.0: Calypso IDE Integration (Phase 2) & Companion `W^X` Plugin Ecosystem**.
+Current milestone: **v1.1.0 W^X Companion Build Tools Plugin (GNU Make 4.4.1 + TinyCC)**.
+Built and verified the first real `com.termode.PLUGIN` companion APK (`com.termode.plugin.buildtools`, ~2.5 MB) bundling cross-compiled `arm64-v8a` GNU Make 4.4.1 (`libtermode_plugin_make_exec.so`) and TinyCC (`libtermode_plugin_tcc_exec.so`) alongside Bionic API-24 C headers/CRT (`assets/buildtools-sysroot.tar.gz`), wired automatic plugin sysroot USTAR extraction & mount-path pinning in `ToolchainPluginBridge.kt` + `ToolchainPluginService`, and verified real on-device `make` + `tcc -run` compilation inside `REAL PTY` bash under Android SELinux `noexec`.
+The next milestone is **v1.2.0 Guided Package & Plugin Hub UI / Calypso IDE Integration (Phase 2)**.
 
 Termode is building a complete standalone Android terminal/dev environment
 first — easier and more guided than Termux — and only later integrating into
@@ -109,8 +109,9 @@ after v0.64 on-device smoke verification; remote Git remains planned. See
 - v0.97 Extensible Native Package / Toolchain Strategy (`W^X`-compliant plugins, compiler evaluation)
 - v0.98 Security, Storage & Performance Hardening
 - v0.99 Standalone `v1.0` Release Candidate & Hardware QA
-- v1.0.0 Public Standalone Release (current)
-- Post-v1.0: Calypso IDE Integration (Phase 2) & Community Package Repository
+- v1.0.0 Public Standalone Release
+- v1.1.0 W^X Companion Build Tools Plugin (`com.termode.plugin.buildtools`: GNU Make 4.4.1 + TinyCC) (current)
+- v1.2.0 / Post-v1.0: Guided Package & Plugin Hub UI, Calypso IDE Integration (Phase 2) & Community Package Repository
 
 v0.62 resolves compile blockers (missing headers/libraries like OpenSSL, thread cancellation under Bionic, sync_file_range) and successfully compiles a real Git 2.44.0 arm64-v8a binary under Git Bash using a minimal-local build strategy. See [Git Bash Build Fixes Status](GIT_BASH_BUILD_FIXES_STATUS.md) and [Git Bash Build Logs](GIT_BASH_BUILD_LOGS.md).
 

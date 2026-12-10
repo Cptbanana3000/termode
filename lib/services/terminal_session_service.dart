@@ -1220,6 +1220,7 @@ class TerminalSessionService extends ChangeNotifier {
         'toolchain-eval',
         'plugins',
         'plugin-list',
+        'plugin-scan',
         'plugin-info',
         'plugin-enable',
         'plugin-disable',

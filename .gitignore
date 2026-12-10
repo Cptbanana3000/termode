@@ -62,3 +62,9 @@ screenshot_*.png
 tools/python-build/downloads/
 tools/python-build/scratch_osint/
 tools/node-build/downloads/
+
+# Companion W^X plugin source downloads and Gradle build artifacts
+tools/plugins/*/work/
+tools/plugins/*/app/build/
+tools/plugins/*/.gradle/
+tools/plugins/*/local.properties

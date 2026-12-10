@@ -2825,12 +2825,14 @@ class MainActivity: FlutterActivity() {
                 "syncPluginSymlinks" -> {
                     val rawMounts = call.argument<Map<String, String>>("mounts") ?: emptyMap()
                     val rawLibDirs = call.argument<List<String>>("libDirs") ?: emptyList()
+                    val rawSysroots = call.argument<List<Map<String, String>>>("sysroots") ?: emptyList()
                     thread {
                         try {
                             val summary = ToolchainPluginBridge.syncPluginSymlinks(
                                 this,
                                 mounts = rawMounts,
-                                libDirs = rawLibDirs
+                                libDirs = rawLibDirs,
+                                sysroots = rawSysroots
                             )
                             Handler(Looper.getMainLooper()).post {
                                 result.success(summary)

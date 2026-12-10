@@ -57,6 +57,7 @@ class ToolchainPluginDescriptor {
   final bool trustedBySelfSignature;
   final bool trustedByUser;
   final bool enabled;
+  final String sysrootAsset;
   final List<ToolchainPluginExecutable> executables;
 
   const ToolchainPluginDescriptor({
@@ -69,6 +70,7 @@ class ToolchainPluginDescriptor {
     required this.trustedBySelfSignature,
     this.trustedByUser = false,
     this.enabled = false,
+    this.sysrootAsset = '',
     this.executables = const [],
   });
 
@@ -88,6 +90,7 @@ class ToolchainPluginDescriptor {
       trustedBySelfSignature: trustedBySelfSignature,
       trustedByUser: trustedByUser ?? this.trustedByUser,
       enabled: enabled ?? this.enabled,
+      sysrootAsset: sysrootAsset,
       executables: executables,
     );
   }
@@ -110,6 +113,7 @@ class ToolchainPluginDescriptor {
       trustedBySelfSignature: trustedSelf,
       trustedByUser: trustedByUser,
       enabled: enabledOverride ?? trusted,
+      sysrootAsset: map['sysrootAsset']?.toString() ?? '',
       executables: rawExecs
           .whereType<Map>()
           .map(ToolchainPluginExecutable.fromMap)
@@ -127,6 +131,7 @@ class ToolchainPluginDescriptor {
         'trustedBySelfSignature': trustedBySelfSignature,
         'trustedByUser': trustedByUser,
         'enabled': enabled,
+        'sysrootAsset': sysrootAsset,
         'executables': executables.map((e) => e.toJson()).toList(),
       };
 }
@@ -365,11 +370,20 @@ class ToolchainPluginService extends ChangeNotifier {
     final plugins = await discoverPlugins();
     final mounts = <String, String>{};
     final libDirs = <String>[];
+    final sysroots = <Map<String, String>>[];
 
     for (final plugin in plugins) {
       if (!plugin.isTrusted || !plugin.enabled) continue;
       if (plugin.nativeLibraryDir.isNotEmpty) {
         libDirs.add(plugin.nativeLibraryDir);
+      }
+      if (plugin.sysrootAsset.isNotEmpty && plugin.pluginId.isNotEmpty) {
+        sysroots.add({
+          'pluginId': plugin.pluginId,
+          'packageName': plugin.packageName,
+          'asset': plugin.sysrootAsset,
+          'version': plugin.version,
+        });
       }
       for (final exec in plugin.executables) {
         if (exec.command.isNotEmpty &&
@@ -385,6 +399,7 @@ class ToolchainPluginService extends ChangeNotifier {
         final res = await _channel.invokeMethod<dynamic>('syncPluginSymlinks', {
           'mounts': mounts,
           'libDirs': libDirs,
+          'sysroots': sysroots,
         });
         if (res is Map) {
           final rawMounted = res['mountedCommands'] as List<dynamic>? ?? const [];

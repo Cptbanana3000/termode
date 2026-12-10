@@ -154,7 +154,7 @@ void main() {
         final diag = await TermodeEngine().diagnostics();
         expect(
           diag['engineMilestone'],
-          anyOf([equals('v0.98'), equals('v0.99'), equals('v1.0'), equals('v1.0.0')]),
+          anyOf([equals('v0.98'), equals('v0.99'), equals('v1.0'), equals('v1.0.0'), equals('v1.1.0')]),
         );
         expect(diag['hardening'], isA<Map<String, dynamic>>());
       },

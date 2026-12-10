@@ -3345,6 +3345,7 @@ class CommandService {
 
   String _releaseNotesOutput() {
     return '=== Termode Release Notes ===\n'
+        'v1.1.0 W^X Companion Build Tools Plugin (GNU Make 4.4.1 + TinyCC ARM64 + Bionic Sysroot)\n'
         'v1.0.0 Public Standalone Release (Bash/Git/Node v24/Python 3.14/OpenSSH/tmux + Keystore Signing)\n'
         'v0.99 Standalone v1.0 Release Candidate & Hardware QA\n'
         'v0.98 Security, Storage & Performance Hardening\n'

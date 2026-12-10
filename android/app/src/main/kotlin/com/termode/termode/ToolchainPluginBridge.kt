@@ -7,8 +7,14 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Build
 import android.system.Os
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.PushbackInputStream
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 
 /**
  * Discovers W^X-compliant companion Termode Plugin APKs (`com.termode.PLUGIN`),
@@ -93,6 +99,7 @@ object ToolchainPluginBridge {
                 "1.0.0"
             }
             val commandsCsv = meta?.getString("com.termode.plugin.commands") ?: ""
+            val sysrootAsset = meta?.getString("com.termode.plugin.sysrootAsset") ?: ""
             val commandNames = commandsCsv
                 .split(',')
                 .map { it.trim() }
@@ -139,6 +146,7 @@ object ToolchainPluginBridge {
                     "nativeLibraryDir" to nativeLibDir,
                     "signerSha256" to signerSha,
                     "trustedBySelfSignature" to trustedBySelf,
+                    "sysrootAsset" to sysrootAsset,
                     "executables" to executables
                 )
             )
@@ -149,11 +157,13 @@ object ToolchainPluginBridge {
     fun syncPluginSymlinks(
         context: Context,
         mounts: Map<String, String>,
-        libDirs: List<String>
+        libDirs: List<String>,
+        sysroots: List<Map<String, String>> = emptyList()
     ): Map<String, Any?> {
         val usrDir = File(context.filesDir, "usr").apply { mkdirs() }
         val binDir = File(usrDir, "bin").apply { mkdirs() }
         val etcDir = File(usrDir, "etc").apply { mkdirs() }
+        val pluginsDataRoot = File(usrDir, "share/plugins").apply { mkdirs() }
 
         val mounted = mutableListOf<String>()
         for ((command, targetPath) in mounts) {
@@ -170,9 +180,7 @@ object ToolchainPluginBridge {
                     }
                 } catch (_: Exception) {
                 }
-                if (linkFile.exists()) {
-                    linkFile.delete()
-                }
+                runCatching { Os.remove(linkFile.absolutePath) }
                 Os.symlink(targetFile.absolutePath, linkFile.absolutePath)
                 mounted.add(command)
             } catch (_: Exception) {
@@ -186,11 +194,182 @@ object ToolchainPluginBridge {
         val ldFile = File(etcDir, "plugin-ld-path")
         ldFile.writeText(uniqueLibDirs.joinToString(":"))
 
+        val extractedSysroots = mutableListOf<String>()
+        val sysrootErrors = mutableListOf<String>()
+        val pm = context.packageManager
+        for (entry in sysroots) {
+            val pluginId = (entry["pluginId"] ?: "").trim()
+            val pkgName = (entry["packageName"] ?: "").trim()
+            val assetName = (entry["asset"] ?: "").trim()
+            val version = (entry["version"] ?: "1.0.0").trim()
+            if (pluginId.isEmpty() || pkgName.isEmpty() || assetName.isEmpty()) continue
+            val safePluginId = pluginId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val targetDir = File(pluginsDataRoot, safePluginId)
+            val stampFile = File(targetDir, ".sysroot-version")
+            val stampValue = "$pkgName:$version:$assetName"
+            if (stampFile.isFile && runCatching { stampFile.readText().trim() == stampValue }.getOrDefault(false)) {
+                extractedSysroots.add(safePluginId)
+                continue
+            }
+            try {
+                if (targetDir.exists()) {
+                    targetDir.deleteRecursively()
+                }
+                targetDir.mkdirs()
+                val assets = pm.getResourcesForApplication(pkgName).assets
+                val opened = try {
+                    assets.open(assetName)
+                } catch (e: Exception) {
+                    if (assetName.endsWith(".tar.gz")) {
+                        assets.open(assetName.removeSuffix(".gz"))
+                    } else {
+                        throw e
+                    }
+                }
+                opened.use { rawStream ->
+                    val pb = PushbackInputStream(BufferedInputStream(rawStream, 32768), 2)
+                    val magic = ByteArray(2)
+                    val n = pb.read(magic)
+                    if (n > 0) pb.unread(magic, 0, n)
+                    val isGzip = n == 2 && (magic[0].toInt() and 0xFF) == 0x1F && (magic[1].toInt() and 0xFF) == 0x8B
+                    val tarStream: InputStream = if (isGzip) GZIPInputStream(pb) else pb
+                    tarStream.use { ts ->
+                        extractTarStream(ts, targetDir)
+                    }
+                }
+                stampFile.writeText(stampValue)
+                extractedSysroots.add(safePluginId)
+            } catch (e: Exception) {
+                sysrootErrors.add("$safePluginId: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
         return mapOf(
             "mountedCommands" to mounted,
             "pluginLdPathCount" to uniqueLibDirs.size,
-            "pluginLdPath" to uniqueLibDirs.joinToString(":")
+            "pluginLdPath" to uniqueLibDirs.joinToString(":"),
+            "extractedSysroots" to extractedSysroots,
+            "sysrootErrors" to sysrootErrors
         )
+    }
+
+    private fun extractTarStream(input: InputStream, destRoot: File) {
+        val canonicalRoot = destRoot.canonicalPath
+        val header = ByteArray(512)
+        val buffer = ByteArray(32768)
+        var longNameOverride: String? = null
+        var longLinkOverride: String? = null
+
+        while (readExact(input, header, 512) == 512) {
+            if (header.all { it.toInt() == 0 }) break
+            val rawName = parseCString(header, 0, 100)
+            val prefix = parseCString(header, 345, 155)
+            val baseName = if (prefix.isNotEmpty() && rawName.isNotEmpty()) "$prefix/$rawName" else rawName
+            val size = parseOctal(header, 124, 12)
+            val typeFlag = header[156].toInt().toChar()
+
+            if (typeFlag == 'L' || typeFlag == 'K') {
+                val metaBytes = ByteArray(size.toInt())
+                readExact(input, metaBytes, metaBytes.size)
+                skipPadding(input, size)
+                val metaStr = String(metaBytes, StandardCharsets.UTF_8).trimEnd('\u0000', '\n')
+                if (typeFlag == 'L') longNameOverride = metaStr else longLinkOverride = metaStr
+                continue
+            }
+
+            val entryName = longNameOverride ?: baseName
+            val linkTarget = longLinkOverride ?: parseCString(header, 157, 100)
+            longNameOverride = null
+            longLinkOverride = null
+
+            if (typeFlag == 'x' || typeFlag == 'g') {
+                skipExact(input, size)
+                skipPadding(input, size)
+                continue
+            }
+
+            val cleaned = entryName.trimStart('/').trimStart('.').trimStart('/')
+            if (cleaned.isNotEmpty() && !cleaned.contains("..")) {
+                val outFile = File(destRoot, cleaned)
+                if (outFile.canonicalPath == canonicalRoot ||
+                    outFile.canonicalPath.startsWith(canonicalRoot + File.separator)
+                ) {
+                    when (typeFlag) {
+                        '5' -> outFile.mkdirs()
+                        '2' -> {
+                            outFile.parentFile?.mkdirs()
+                            if (linkTarget.isNotEmpty()) {
+                                runCatching {
+                                    if (outFile.exists()) outFile.delete()
+                                    Os.symlink(linkTarget, outFile.absolutePath)
+                                }
+                            }
+                        }
+                        else -> {
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { fos ->
+                                var remaining = size
+                                while (remaining > 0L) {
+                                    val chunk = minOf(remaining, buffer.size.toLong()).toInt()
+                                    val read = input.read(buffer, 0, chunk)
+                                    if (read <= 0) break
+                                    fos.write(buffer, 0, read)
+                                    remaining -= read.toLong()
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                skipExact(input, size)
+            }
+            skipPadding(input, size)
+        }
+    }
+
+    private fun readExact(input: InputStream, buf: ByteArray, len: Int): Int {
+        var offset = 0
+        while (offset < len) {
+            val read = input.read(buf, offset, len - offset)
+            if (read < 0) break
+            offset += read
+        }
+        return offset
+    }
+
+    private fun skipExact(input: InputStream, count: Long) {
+        var remaining = count
+        val scratch = ByteArray(4096)
+        while (remaining > 0L) {
+            val read = input.read(scratch, 0, minOf(remaining, scratch.size.toLong()).toInt())
+            if (read <= 0) break
+            remaining -= read.toLong()
+        }
+    }
+
+    private fun skipPadding(input: InputStream, size: Long) {
+        val rem = (512L - (size % 512L)) % 512L
+        if (rem > 0L) {
+            skipExact(input, rem)
+        }
+    }
+
+    private fun parseCString(buf: ByteArray, offset: Int, len: Int): String {
+        var end = offset
+        val limit = minOf(offset + len, buf.size)
+        while (end < limit && buf[end].toInt() != 0) end++
+        return String(buf, offset, end - offset, StandardCharsets.UTF_8)
+    }
+
+    private fun parseOctal(buf: ByteArray, offset: Int, len: Int): Long {
+        var result = 0L
+        val str = parseCString(buf, offset, len).trim()
+        for (ch in str) {
+            if (ch in '0'..'7') {
+                result = (result shl 3) + (ch - '0')
+            }
+        }
+        return result
     }
 
     fun readPluginLdPath(usrDir: File): String {

@@ -46,18 +46,18 @@ void main() {
     });
 
     test(
-      'Version metadata, pubspec.yaml, ROADMAP.md, README.md, and release keystore setup align on v1.0.0',
+      'Version metadata, pubspec.yaml, ROADMAP.md, README.md, and release keystore setup align on v1.1.0',
       () {
-        expect(TermodeVersion.milestone, equals('v1.0.0'));
-        expect(TermodeVersion.versionName, equals('1.0.0'));
-        expect(TermodeVersion.buildNumber, equals(100));
-        expect(TermodeVersion.displayLabel, equals('Termode v1.0.0'));
+        expect(TermodeVersion.milestone, equals('v1.1.0'));
+        expect(TermodeVersion.versionName, equals('1.1.0'));
+        expect(TermodeVersion.buildNumber, equals(101));
+        expect(TermodeVersion.displayLabel, equals('Termode v1.1.0'));
 
         final pubspec = File('pubspec.yaml').readAsStringSync();
-        expect(pubspec, contains('version: 1.0.0+100'));
+        expect(pubspec, contains('version: 1.1.0+101'));
 
         final roadmap = File('docs/ROADMAP.md').readAsStringSync();
-        expect(roadmap, contains('Current milestone: **v1.0.0'));
+        expect(roadmap, contains('Current milestone: **v1.1.0'));
 
         final readme = File('README.md').readAsStringSync();
         expect(readme, contains('v1.0.0 Standalone Public Release'));
@@ -112,9 +112,9 @@ void main() {
         expect(probe.existsSync(), isFalse);
 
         final json = report.toJson();
-        expect(json['milestone'], equals('v1.0.0'));
-        expect(json['versionName'], equals('1.0.0'));
-        expect(json['buildNumber'], equals(100));
+        expect(json['milestone'], equals('v1.1.0'));
+        expect(json['versionName'], equals('1.1.0'));
+        expect(json['buildNumber'], equals(101));
         expect(json['overall'], equals('RC_READY'));
 
         final text = report.formatReport();
@@ -166,7 +166,7 @@ void main() {
 
         final termodeHelp = await cmd.execute('termode');
         expect(termodeHelp.isError, isFalse);
-        expect(termodeHelp.output, contains('Termode v1.0.0'));
+        expect(termodeHelp.output, contains('Termode v1.1.0'));
         expect(termodeHelp.output, contains('termode hardening-status'));
 
         final termodeDispatch = await cmd.execute('termode hardening-status');
@@ -180,16 +180,16 @@ void main() {
         expect(termodeLoop.isError, isTrue);
 
         final version = await cmd.execute('version');
-        expect(version.output, contains('Termode v1.0.0'));
+        expect(version.output, contains('Termode v1.1.0'));
         expect(version.output, contains('Bash 5.3'));
 
         final notes = await cmd.execute('release-notes');
         expect(notes.output, contains('v1.0.0 Public Standalone Release'));
 
         final diag = await TermodeEngine().diagnostics();
-        expect(diag['engineMilestone'], equals('v1.0.0'));
-        expect(diag['versionName'], equals('1.0.0'));
-        expect(diag['buildNumber'], equals(100));
+        expect(diag['engineMilestone'], equals('v1.1.0'));
+        expect(diag['versionName'], equals('1.1.0'));
+        expect(diag['buildNumber'], equals(101));
         expect(diag['releaseQa'], isA<Map<String, dynamic>>());
         expect(
           (diag['releaseQa'] as Map<String, dynamic>)['overall'],
@@ -274,7 +274,7 @@ void main() {
           scrollable: scroll,
         );
         expect(find.text('Release Readiness Gate'), findsOneWidget);
-        expect(find.text('v1.0.0 (Standalone Release)'), findsOneWidget);
+        expect(find.text('v1.1.0 (Standalone + W^X Build Tools)'), findsOneWidget);
 
         await tester.ensureVisible(find.text('Release Readiness Gate'));
         await tester.pumpAndSettle();
