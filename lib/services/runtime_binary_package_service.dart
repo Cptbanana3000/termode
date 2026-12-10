@@ -1585,7 +1585,15 @@ class RuntimeBinaryPackageService {
         destination.path,
         followLinks: false,
       );
-      if (existingType != FileSystemEntityType.notFound) {
+      if (existingType == FileSystemEntityType.link) {
+        final target = await Link(destination.path).target();
+        if (target.endsWith('/$gitExecutablePackageName') ||
+            target.endsWith('\\$gitExecutablePackageName')) {
+          await Link(destination.path).delete();
+        } else {
+          throw StateError('unmanaged logical path already exists: $logicalPath');
+        }
+      } else if (existingType != FileSystemEntityType.notFound) {
         throw StateError('unmanaged logical path already exists: $logicalPath');
       }
 

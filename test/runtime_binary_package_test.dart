@@ -317,7 +317,7 @@ void main() {
       expect(ready.output, contains('Ready for beta testing.'));
 
       final version = await commandService.execute('version');
-      expect(version.output, contains('Termode v0.99'));
+      expect(version.output, contains('Termode v1.0.0'));
 
       final notes = await commandService.execute('release-notes');
       expect(
@@ -326,10 +326,10 @@ void main() {
       );
 
       final bug = await commandService.execute('bug-report');
-      expect(bug.output, contains('Termode version: v0.99'));
+      expect(bug.output, contains('Termode version: v1.0.0'));
 
       final qa = await commandService.execute('qa-report');
-      expect(qa.output, contains('Termode v0.99'));
+      expect(qa.output, contains('Termode v1.0.0'));
     });
   });
 }

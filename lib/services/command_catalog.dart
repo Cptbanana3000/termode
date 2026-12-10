@@ -154,6 +154,7 @@ const List<String> kTermodeCommands = [
   'cache-clean',
   'rc-gate',
   'rc-qa',
+  'termode',
   'theme-test',
   'status',
   'version',

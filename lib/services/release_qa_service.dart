@@ -96,7 +96,7 @@ class ReleaseQaReport {
 
   /// Renders a concise monospace report suitable for CLI output and dialogs.
   String formatReport() {
-    final sb = StringBuffer('=== Termode v1.0 Release Candidate Gate ===\n');
+    final sb = StringBuffer('=== Termode v1.0 Release Gate ===\n');
     sb.writeln('Version: $versionLabel (build ${TermodeVersion.buildNumber})');
     sb.writeln('Build Mode: $buildType | ABI: $abi');
     for (final item in checks) {

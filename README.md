@@ -3,15 +3,18 @@
 Termode is a standalone Android terminal project with a REAL PTY shell,
 script packages, workspace folders, and beta QA tooling.
 
-Current status: **v0.89 Stabilization, Embeddable Bridge Parity & Verification** (standalone Android terminal & embeddable engine beta).
+Current status: **v1.0.0 Standalone Public Release** (Android developer terminal & embeddable native engine).
 
-Termode is not a full Linux distribution and is not a Termux replacement yet,
-and it is not a stable v1.0. It is building a complete standalone Android
-terminal/dev environment — easier and more guided than Termux — and only later
-integrating into CalypsoIDE.
-
-Termode has a strong terminal foundation today (multi-session REAL PTY, raw/TUI mode, OSC `0/2/7` live `cwd`/title sync, workspaces, sessions, QA/beta/onboarding tooling), verified **Git 2.44.0 on arm64-v8a Android** with Smart-HTTP remote transports, the **authentic Google V8 Node.js v24.18.0 runtime execution engine** (`libtermode_node_exec.so`, `runtime-pkg install node`, `node --version`, `node -e`), the **authentic CPython v3.14.6 runtime engine** with stdlib + `pip` PyPI downloads, **live `npm` & `pip` registry downloads**, a visual **file explorer & quick-code editor**, **in-app dev server live preview**, built-in **Dev Stack Presets** (`node-express`, `static-web`, `react-ts`), and the headless **Calypso IDE Integration Bridge** (`TermodeEngine` facade and `TermodeEmbeddableTerminal` widget).
-The immutable APK payload executes from Android's `nativeLibraryDir`, while `TERMODE_PREFIX` remains the stable logical layout. On-device compilers, compiled C-extension wheels, and full Linux distro parity remain deferred. Termode never fakes Git, Python, or Node. See
+Termode builds a self-contained Android terminal and developer runtime
+environment without requiring Termux or root access: multi-session REAL PTY
+(`bash 5.3`), split panes & TUI support (`nano 9.3`, `vim 9.2`, `tmux 3.8`),
+core CLI tools (`curl`, `jq`, `ripgrep`, `sqlite3`), **OpenSSH 10.6p2**,
+**Git 2.44.0 on arm64-v8a Android** (introduced in v0.64, upgraded with Smart-HTTP
+& SSH remote transports), **authentic Google V8 Node.js v24.18.0 + npm**,
+**authentic CPython v3.14.6 + pip** with live `npm` & `pip` PyPI downloads,
+Android Foreground Service WakeLock supervision, `W^X`-compliant companion plugin
+discovery, loopback-only cleartext + atomic storage hardening, and the headless
+`TermodeEngine` / `TermodeEmbeddableTerminal` integration bridge.
 [Git Local Workflow Status](docs/GIT_LOCAL_WORKFLOW_STATUS.md),
 [Git On-Device Execution Fixes Status](docs/GIT_ON_DEVICE_EXECUTION_FIXES_STATUS.md),
 [Android Native Execution Policy](docs/ANDROID_NATIVE_EXECUTION_POLICY.md),

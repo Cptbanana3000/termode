@@ -1,0 +1,8 @@
+# Copy this template to android/key.properties (never commit android/key.properties or *.jks)
+# to sign v1.0.0 release APKs and Play App Bundles with your upload/release keystore.
+# You can alternatively supply TERMODE_KEYSTORE_PATH, TERMODE_KEYSTORE_PASSWORD,
+# TERMODE_KEY_ALIAS, and TERMODE_KEY_PASSWORD via environment variables.
+storeFile=upload-keystore.jks
+storePassword=CHANGE_ME
+keyAlias=termode
+keyPassword=CHANGE_ME

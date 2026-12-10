@@ -375,7 +375,10 @@ void main() {
       }
 
       final diag = await TermodeEngine().diagnostics();
-      expect(diag['engineMilestone'], startsWith('v0.9'));
+      expect(
+        diag['engineMilestone'],
+        anyOf([startsWith('v0.9'), startsWith('v1.0')]),
+      );
     });
   });
 }

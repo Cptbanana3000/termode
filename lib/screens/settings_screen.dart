@@ -848,11 +848,11 @@ class SettingsScreen extends StatelessWidget {
               const Divider(color: Color(0xFF2D2D2D), height: 30),
               ListTile(
                 title: const Text(
-                  'Release Candidate Gate',
+                  'Release Readiness Gate',
                   style: TextStyle(color: Colors.white),
                 ),
                 subtitle: const Text(
-                  'Run full v1.0 RC hardware, runtime, storage, and FGS verification',
+                  'Run full v1.0 hardware, runtime, storage, and FGS verification',
                   style: TextStyle(color: Colors.white60),
                 ),
                 trailing: Icon(Icons.verified_outlined, color: settings.primaryColor),
@@ -862,7 +862,7 @@ class SettingsScreen extends StatelessWidget {
                   _showMonospaceReportDialog(
                     context,
                     settings,
-                    title: 'Release Candidate Gate',
+                    title: 'Release Readiness Gate',
                     report: report.formatReport(),
                   );
                 },

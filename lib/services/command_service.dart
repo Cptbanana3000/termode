@@ -2955,7 +2955,7 @@ class CommandService {
         'Git:\n'
         '  git, git-status, git-conflicts, git-workflow-status, git-stash-list, git-info, git-doctor, git-version, git-perl-status, git-deps-plan\n'
         'QA / beta:\n'
-        '  status, doctor, qa-status, qa-run, beta-status, beta-candidate status, rc-status, feedback, onboarding-doctor\n\n'
+        '  rc-gate, hardening-status, storage-audit, cache-clean, status, doctor, qa-status, qa-run, beta-status, beta-candidate status, rc-status, feedback, onboarding-doctor, termode\n\n'
         'Use commands --all for the full catalog.';
   }
 
@@ -3345,6 +3345,7 @@ class CommandService {
 
   String _releaseNotesOutput() {
     return '=== Termode Release Notes ===\n'
+        'v1.0.0 Public Standalone Release (Bash/Git/Node v24/Python 3.14/OpenSSH/tmux + Keystore Signing)\n'
         'v0.99 Standalone v1.0 Release Candidate & Hardware QA\n'
         'v0.98 Security, Storage & Performance Hardening\n'
         'v0.97 Extensible Native Package / Toolchain Strategy (W^X Plugins)\n'
@@ -3419,7 +3420,7 @@ class CommandService {
     );
     return GitCredentialService.redactSecrets(
       '=== Termode Bug Report ===\n'
-      'Termode version: ${TermodeVersion.milestone} (v${TermodeVersion.versionName})\n'
+      'Termode version: ${TermodeVersion.milestone}\n'
       'Android ABI: $abi\n'
       'Runtime status: $runtimeStatus\n'
       'Package doctor: $packageStatus\n'
@@ -5402,6 +5403,33 @@ class CommandService {
           output: report.formatReport(),
           isError: report.failCount > 0,
         );
+
+      case 'termode':
+        if (args.isEmpty ||
+            args[0].toLowerCase() == 'help' ||
+            args[0] == '--help' ||
+            args[0] == '-h') {
+          return CommandResult(
+            output: '${TermodeVersion.displayLabel}\n'
+                'Usage: termode <command> [args...]\n'
+                'Quick commands:\n'
+                '  termode version\n'
+                '  termode rc-gate\n'
+                '  termode hardening-status\n'
+                '  termode storage-audit\n'
+                '  termode cache-clean\n'
+                '  termode plugins\n'
+                '  termode wakelock status\n'
+                'Run "commands" for the full built-in catalog.',
+          );
+        }
+        if (args[0].toLowerCase() == 'termode') {
+          return CommandResult(
+            output: 'Usage: termode <subcommand> [args...]',
+            isError: true,
+          );
+        }
+        return execute(args.join(' '));
 
       case 'status':
         return CommandResult(output: await _statusOutput());
